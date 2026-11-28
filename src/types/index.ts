@@ -12,8 +12,50 @@ export interface FileNode {
 }
 
 export type DrivePlatform = 'uc' | 'quark' | 'baidu' | 'xunlei';
+export type CloudPlatform = Exclude<DrivePlatform, 'uc'>;
 export type TaskSource = 'url' | 'magnet' | 'torrent' | DrivePlatform;
-export type TaskStatus = 'queued' | 'running' | 'paused' | 'done' | 'error' | 'cookie_expired' | 'replaced';
+export type TaskStatus =
+  | 'queued'
+  | 'running'
+  | 'paused'
+  | 'done'
+  | 'error'
+  | 'cookie_expired'
+  | 'replaced';
+
+export interface UcTaskMetadata {
+  shareId?: string;
+  stoken?: string;
+  fid?: string;
+  shareFidToken?: string;
+  parentFid?: string | null;
+  shareLink?: string;
+  filename?: string;
+  size?: number;
+  retryCount?: number;
+  lastRefreshAt?: number;
+}
+
+export interface CloudTaskMetadata {
+  shareId?: string;
+  shareLink?: string;
+  file?: DriveFile;
+  filename?: string;
+  size?: number;
+  parentId?: string;
+  passcode?: string;
+}
+
+export interface TorrentTaskMetadata {
+  name?: string;
+}
+
+export interface TaskMetadata {
+  uc?: UcTaskMetadata;
+  cloud?: CloudTaskMetadata;
+  torrentInfo?: TorrentTaskMetadata;
+  total?: number;
+}
 
 export interface TaskItem {
   id: number;
@@ -25,7 +67,7 @@ export interface TaskItem {
   speed: number;
   error: string;
   target_dir: string;
-  metadata: Record<string, unknown>;
+  metadata: TaskMetadata;
   created_at: string;
   updated_at: string;
   finished_at: string | null;
@@ -85,10 +127,6 @@ export interface DriveCredential {
   clientVersion?: string;
 }
 
-export const driveNames: Record<DrivePlatform, string> = {
-  uc: 'UC', quark: '夸克', baidu: '百度', xunlei: '迅雷',
-};
-
 export interface SettingsInfo {
   storageDir: string;
   /** 默认存储目录（%APPDATA%/folder-drive/storage，可恢复） */
@@ -120,5 +158,54 @@ export interface TreeNode {
   children: TreeNode[];
 }
 
+export interface MoveTreeOption {
+  label: string;
+  key: number | 'root';
+  children: MoveTreeOption[];
+}
+
+export interface HealthInfo {
+  ok: boolean;
+  gopeed: boolean;
+  version: string;
+}
+
+export interface UpdateInfo {
+  version: string;
+  notes: string;
+  publishedAt: string | null;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  update: UpdateInfo | null;
+}
+
+export type UpdateEvent =
+  | { event: 'progress'; downloaded: number; total: number | null }
+  | { event: 'downloaded' }
+  | { event: 'error'; message: string };
+
+export type UpdatePhase =
+  | 'idle'
+  | 'checking'
+  | 'upToDate'
+  | 'available'
+  | 'downloading'
+  | 'downloaded'
+  | 'installing'
+  | 'error';
+
+export type InstallResult = { status: 'blocked'; reason: string } | { status: 'installed' };
+
 export type ViewMode = 'grid' | 'list';
 export type ThemeMode = 'light' | 'dark' | 'auto';
+export type FileCategory = 'all' | 'folder' | 'image' | 'video' | 'document' | 'other';
+export type FileSortBy = 'name' | 'modified' | 'size';
+export type FilePreviewKind = 'image' | 'video' | 'audio' | 'text' | 'unsupported';
+export type TaskFilterTab = 'all' | 'running' | 'done' | 'error';
+
+export interface TaskStatusMeta {
+  label: string;
+  tagType: 'info' | 'success' | 'warning' | 'error' | 'default';
+}

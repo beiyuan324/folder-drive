@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue';
-import { isTauri } from '@tauri-apps/api/core';
-import { getCurrentWindow } from '@tauri-apps/api/window';
-import type { UnlistenFn } from '@tauri-apps/api/event';
 import { PhCopySimple, PhMinus, PhSquare, PhX } from '@phosphor-icons/vue';
+import { getDesktopWindow } from '@/services/desktop';
 
-const appWindow = isTauri() ? getCurrentWindow() : null;
+type UnlistenFn = () => void;
+
+const appWindow = getDesktopWindow();
 const maximized = ref(false);
 let unlistenResize: UnlistenFn | undefined;
 let disposed = false;

@@ -35,56 +35,34 @@ import {
   PhFolderSimple as FolderIcon,
 } from '@phosphor-icons/vue';
 import { useFilesStore } from '@/stores/files';
-import { api, formatSize, revealInFolder } from '@/api';
+import { api } from '@/api';
+import { STORAGE_KEYS } from '@/constants';
+import {
+  FILE_CATEGORIES,
+  FILE_SORT_OPTIONS,
+  filterAndSortFiles,
+  getFilePreviewKind,
+  pruneMoveTree,
+} from '@/domain/files';
+import { revealInFolder } from '@/services/desktop';
+import { formatSize } from '@/utils/format';
 import FileIcon from '@/components/FileIcon.vue';
 import FileThumbnail from '@/components/FileThumbnail.vue';
-import type { FileNode, ViewMode } from '@/types';
+import type { FileCategory, FileNode, FileSortBy, MoveTreeOption, ViewMode } from '@/types';
 
 const files = useFilesStore();
 const message = useMessage();
 const dialog = useDialog();
 
-const viewMode = ref<ViewMode>((localStorage.getItem('ucd2-view') as ViewMode) || 'grid');
-watch(viewMode, (v) => localStorage.setItem('ucd2-view', v));
+const viewMode = ref<ViewMode>((localStorage.getItem(STORAGE_KEYS.fileViewMode) as ViewMode) || 'grid');
+watch(viewMode, (v) => localStorage.setItem(STORAGE_KEYS.fileViewMode, v));
 
 const selectedId = ref<number | null>(null);
-const category = ref('all');
-const sortBy = ref('name');
-const categories = [
-  { key: 'all', label: '全部文件' },
-  { key: 'folder', label: '文件夹' },
-  { key: 'image', label: '图片' },
-  { key: 'video', label: '视频' },
-  { key: 'document', label: '文档' },
-  { key: 'other', label: '其他' },
-];
-const sortOptions = [
-  { label: '按名称排序', key: 'name' },
-  { label: '最近修改优先', key: 'modified' },
-  { label: '按大小排序', key: 'size' },
-];
-function fileCategory(node: FileNode) {
-  if (node.is_dir) return 'folder';
-  const ext = node.name.split('.').pop()?.toLowerCase() || '';
-  if (node.mime.startsWith('image/') || /^(png|jpe?g|gif|webp|svg|heic|avif|bmp)$/.test(ext))
-    return 'image';
-  if (node.mime.startsWith('video/') || /^(mp4|mov|mkv|avi|webm)$/.test(ext)) return 'video';
-  if (node.mime.startsWith('text/') || /^(pdf|docx?|xlsx?|pptx?|txt|md|csv)$/.test(ext))
-    return 'document';
-  return 'other';
-}
-const visibleItems = computed(() =>
-  files.items
-    .filter((node) => category.value === 'all' || fileCategory(node) === category.value)
-    .slice()
-    .sort((a, b) => {
-      if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
-      if (sortBy.value === 'modified')
-        return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
-      if (sortBy.value === 'size') return b.size - a.size;
-      return a.name.localeCompare(b.name, 'zh-CN', { numeric: true });
-    }),
-);
+const category = ref<FileCategory>('all');
+const sortBy = ref<FileSortBy>('name');
+const categories = FILE_CATEGORIES;
+const sortOptions = [...FILE_SORT_OPTIONS];
+const visibleItems = computed(() => filterAndSortFiles(files.items, category.value, sortBy.value));
 const currentTitle = computed(() => files.breadcrumbs.at(-1)?.name || '我的文件');
 const totalSize = computed(() =>
   visibleItems.value.reduce((total, node) => total + (node.is_dir ? 0 : node.size), 0),
@@ -153,16 +131,12 @@ async function confirmRename() {
 const showMove = ref(false);
 const moveTarget = ref<FileNode | null>(null);
 const moveParent = ref<number | null>(null);
-const treeOptions = ref<{ label: string; key: number | 'root'; children: any[] }[]>([]);
+const treeOptions = ref<MoveTreeOption[]>([]);
 async function openMove(node: FileNode) {
   moveTarget.value = node;
   moveParent.value = null;
   const tree = await api.tree();
-  const prune = (nodes: any[]): any[] =>
-    nodes
-      .filter((n) => n.id !== node.id)
-      .map((n) => ({ label: n.name, key: n.id, children: prune(n.children) }));
-  treeOptions.value = [{ label: '（网盘根目录）', key: 'root', children: prune(tree) }];
+  treeOptions.value = pruneMoveTree(tree, node.id);
   showMove.value = true;
 }
 async function confirmMove() {
@@ -352,7 +326,7 @@ onActivated(() => files.refresh());
         <n-dropdown
           trigger="click"
           :options="sortOptions"
-          @select="(key: string) => (sortBy = key)"
+          @select="(key: string) => (sortBy = key as FileSortBy)"
         >
           <n-tooltip
             ><template #trigger
@@ -648,30 +622,26 @@ onActivated(() => files.refresh());
       <div class="preview-body">
         <template v-if="previewNode">
           <img
-            v-if="previewNode.mime.startsWith('image/')"
+            v-if="getFilePreviewKind(previewNode) === 'image'"
             :src="previewUrl"
             class="preview-img"
             alt="图片预览"
           />
           <video
-            v-else-if="previewNode.mime.startsWith('video/')"
+            v-else-if="getFilePreviewKind(previewNode) === 'video'"
             :src="previewUrl"
             class="preview-media"
             controls
             autoplay
           />
           <audio
-            v-else-if="previewNode.mime.startsWith('audio/')"
+            v-else-if="getFilePreviewKind(previewNode) === 'audio'"
             :src="previewUrl"
             class="preview-audio"
             controls
           />
           <iframe
-            v-else-if="
-              previewNode.mime === 'text/plain' ||
-              previewNode.mime === 'text/markdown' ||
-              previewNode.mime === 'application/json'
-            "
+            v-else-if="getFilePreviewKind(previewNode) === 'text'"
             :src="previewUrl"
             class="preview-frame"
           />

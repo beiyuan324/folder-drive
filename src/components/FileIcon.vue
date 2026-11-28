@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, type Component } from 'vue';
 import { NIcon } from 'naive-ui';
 import {
   PhFolder as FolderGlyph,
@@ -16,6 +16,8 @@ import {
   PhFilePpt as PptGlyph,
   PhFileDoc as DocGlyph,
 } from '@phosphor-icons/vue';
+import { resolveFileVisualKey } from '@/domain/files';
+import type { FileVisualKey } from '@/domain/files';
 
 const props = defineProps<{
   name: string;
@@ -25,55 +27,23 @@ const props = defineProps<{
   badge?: boolean;
 }>();
 
-const visual = computed(() => {
-  if (props.isDir) return { icon: FolderGlyph, color: '#55b7ed' };
-  const ext = props.name.split('.').pop()?.toLowerCase() || '';
-  if (props.mime.startsWith('image/')) return { icon: ImageGlyph, color: '#eab308' };
-  if (props.mime.startsWith('video/')) return { icon: FilmGlyph, color: '#f43f5e' };
-  if (props.mime.startsWith('audio/')) return { icon: MusicGlyph, color: '#8b5cf6' };
-  switch (ext) {
-    case 'zip':
-    case 'rar':
-    case '7z':
-    case 'tar':
-    case 'gz':
-      return { icon: ZipGlyph, color: '#d97706' };
-    case 'pdf':
-      return { icon: PdfGlyph, color: '#ef4444' };
-    case 'js':
-    case 'ts':
-    case 'html':
-    case 'css':
-    case 'json':
-    case 'xml':
-    case 'vue':
-    case 'py':
-    case 'go':
-    case 'rs':
-    case 'java':
-    case 'c':
-    case 'cpp':
-    case 'sh':
-      return { icon: CodeGlyph, color: '#3b82f6' };
-    case 'csv':
-      return { icon: CsvGlyph, color: '#10b981' };
-    case 'xls':
-    case 'xlsx':
-      return { icon: XlsGlyph, color: '#10b981' };
-    case 'ppt':
-    case 'pptx':
-      return { icon: PptGlyph, color: '#f97316' };
-    case 'doc':
-    case 'docx':
-      return { icon: DocGlyph, color: '#2563eb' };
-    case 'txt':
-    case 'md':
-    case 'log':
-      return { icon: TextGlyph, color: 'var(--zinc-500)' };
-    default:
-      return { icon: FileGlyph, color: 'var(--zinc-500)' };
-  }
-});
+const VISUAL_MAP: Record<FileVisualKey, { icon: Component; color: string }> = {
+  folder: { icon: FolderGlyph, color: '#55b7ed' },
+  image: { icon: ImageGlyph, color: '#eab308' },
+  video: { icon: FilmGlyph, color: '#f43f5e' },
+  audio: { icon: MusicGlyph, color: '#8b5cf6' },
+  zip: { icon: ZipGlyph, color: '#d97706' },
+  pdf: { icon: PdfGlyph, color: '#ef4444' },
+  code: { icon: CodeGlyph, color: '#3b82f6' },
+  csv: { icon: CsvGlyph, color: '#10b981' },
+  xls: { icon: XlsGlyph, color: '#10b981' },
+  ppt: { icon: PptGlyph, color: '#f97316' },
+  doc: { icon: DocGlyph, color: '#2563eb' },
+  text: { icon: TextGlyph, color: 'var(--zinc-500)' },
+  file: { icon: FileGlyph, color: 'var(--zinc-500)' },
+};
+
+const visual = computed(() => VISUAL_MAP[resolveFileVisualKey(props.name, props.isDir, props.mime)]);
 </script>
 
 <template>

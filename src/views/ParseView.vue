@@ -5,9 +5,16 @@ import { useMessage, useDialog, NButton, NIcon, NInput, NAlert, NEmpty, NSpin, N
   NSpace, NBreadcrumb, NBreadcrumbItem, NCheckbox } from 'naive-ui';
 import { PhPlay as ParseIcon, PhDownloadSimple as DownloadIcon,
   PhFolderOpen as FolderOpenIcon } from '@phosphor-icons/vue';
-import { api, formatSize } from '@/api';
+import { api } from '@/api';
+import { DRIVE_NAMES as driveNames } from '@/constants';
+import {
+  attachParentId,
+  flattenShareFiles,
+  isCredentialExpiredError,
+  makePendingKey,
+} from '@/domain/shares';
 import { useSettingsStore } from '@/stores/settings';
-import { driveNames } from '@/types';
+import { formatSize } from '@/utils/format';
 import type { DriveFile, DriveParseResult, DriveShare } from '@/types';
 import FileIcon from '@/components/FileIcon.vue';
 
@@ -35,9 +42,7 @@ const isIndeterminate = computed(() => {
   return count > 0 && count < currentFileItems.value.length;
 });
 
-function pendingKey(share: DriveShare | undefined, fid: string) {
-  return `${share?.platform}:${share?.shareId}:${fid}`;
-}
+const pendingKey = makePendingKey;
 
 function setPending(share: DriveShare, files: DriveFile[], pending: boolean) {
   const next = new Set(pendingFids.value);
@@ -90,9 +95,7 @@ async function switchLink(idx: number) {
   activeIdx.value = idx;
   crumbStack.value = [{ name: '分享根目录', pdirFid: parsed.value[idx].pdirFid }];
   selectedFids.value = new Set();
-  currentFiles.value = parsed.value[idx].files.map((file) => ({
-    ...file, parent_id: file.parent_id ?? parsed.value[idx].pdirFid ?? undefined,
-  }));
+  currentFiles.value = attachParentId(parsed.value[idx].files, parsed.value[idx].pdirFid);
 }
 
 async function loadFolder(share: DriveParseResult, parent: string | null) {
@@ -101,7 +104,7 @@ async function loadFolder(share: DriveParseResult, parent: string | null) {
     const result = await api.listShareFolder(share, parent);
     if (result.session) share.session = result.session;
     if (active.value === share) {
-      currentFiles.value = result.files.map((file) => ({ ...file, parent_id: file.parent_id ?? parent ?? undefined }));
+      currentFiles.value = attachParentId(result.files, parent);
       selectedFids.value = new Set();
     }
     return true;
@@ -129,11 +132,11 @@ async function goCrumb(idx: number) {
 }
 
 function handleDownloadError(e: unknown, share: DriveShare, name = '') {
-  const err = e as Error & { kind?: string };
-  if (err.kind === 'cookie_expired' || err.kind === 'credential_expired') {
+  if (isCredentialExpiredError(e)) {
     message.warning(`${driveNames[share.platform]}凭据或校验令牌已失效，请到设置中更新后重新解析`, { duration: 8000 });
     return true;
   }
+  const err = e as Error;
   message.error(`${name ? name + '：' : ''}${err.message || '下载失败'}`);
   return false;
 }
@@ -150,20 +153,6 @@ async function downloadOne(file: DriveFile) {
   } finally {
     setPending(share, [file], false);
   }
-}
-
-async function flattenFiles(share: DriveParseResult, parent: string | null, visited = new Set<string>()): Promise<DriveFile[]> {
-  const key = parent ?? '';
-  if (visited.has(key)) throw new Error('分享目录出现循环，已停止展开');
-  visited.add(key);
-  const result = await api.listShareFolder(share, parent);
-  if (result.session) share.session = result.session;
-  const files: DriveFile[] = [];
-  for (const file of result.files) {
-    if (file.file) files.push({ ...file, parent_id: file.parent_id ?? parent ?? undefined });
-    else files.push(...await flattenFiles(share, file.fid, visited));
-  }
-  return files;
 }
 
 async function downloadBatch(kind: 'selected' | 'all') {
@@ -184,7 +173,7 @@ async function downloadBatch(kind: 'selected' | 'all') {
       });
       if (!confirmed) return;
       const parent = crumbStack.value.at(-1)?.pdirFid ?? null;
-      targets = await flattenFiles(share, parent);
+      targets = await flattenShareFiles(share, parent, api.listShareFolder);
     } else {
       targets = currentFiles.value.filter((f) => f.file && selectedFids.value.has(f.fid));
     }

@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import {
   NAlert, NButton, NDescriptions, NDescriptionsItem, NProgress, NSpace, NSwitch, useDialog, useMessage,
 } from 'naive-ui';
-import { formatSize } from '@/api';
+import { formatSize } from '@/utils/format';
 import { useUpdaterStore } from '@/stores/updater';
 
 const updates = useUpdaterStore();

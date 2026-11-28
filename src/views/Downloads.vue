@@ -33,8 +33,19 @@ import {
 } from '@phosphor-icons/vue';
 import { useTasksStore } from '@/stores/tasks';
 import { useSettingsStore } from '@/stores/settings';
-import { api, formatSize, formatSpeed } from '@/api';
-import type { TaskItem, TaskSource } from '@/types';
+import { api } from '@/api';
+import {
+  TASK_STATUS_META,
+  getTaskDownloadedBytes,
+  getTaskEta,
+  getTaskRemainingText,
+  getTaskTitle,
+  getTaskTotalBytes,
+  isTaskActive,
+  isTaskFinishing,
+} from '@/domain/tasks';
+import { formatSize, formatSpeed } from '@/utils/format';
+import type { TaskFilterTab, TaskItem, TaskSource } from '@/types';
 
 const router = useRouter();
 const tasks = useTasksStore();
@@ -42,15 +53,13 @@ const settings = useSettingsStore();
 const message = useMessage();
 const dialog = useDialog();
 
-type FilterTab = 'all' | 'running' | 'done' | 'error';
+type FilterTab = TaskFilterTab;
 const currentTab = ref<FilterTab>('all');
 const totalSpeed = computed(() =>
   tasks.tasks.filter((t) => t.status === 'running').reduce((sum, t) => sum + t.speed, 0),
 );
 
-const runningTasks = computed(() =>
-  tasks.tasks.filter((t) => t.status === 'running' || t.status === 'queued'),
-);
+const runningTasks = computed(() => tasks.tasks.filter(isTaskActive));
 const doneTasks = computed(() => tasks.tasks.filter((t) => t.status === 'done'));
 const errorTasks = computed(() =>
   tasks.tasks.filter((t) => t.status === 'error' || t.status === 'cookie_expired'),
@@ -160,62 +169,20 @@ const statusMeta: Record<
   string,
   { label: string; type: 'info' | 'success' | 'warning' | 'error' | 'default'; icon: any }
 > = {
-  queued: { label: '排队中', type: 'default', icon: ClockIcon },
-  running: { label: '下载中', type: 'info', icon: ArrowDownIcon },
-  paused: { label: '已暂停', type: 'warning', icon: PauseIcon },
-  done: { label: '已完成', type: 'success', icon: CheckIcon },
-  error: { label: '失败', type: 'error', icon: WarnIcon },
-  cookie_expired: { label: 'Cookie 失效', type: 'warning', icon: KeyIcon },
+  queued: { label: TASK_STATUS_META.queued.label, type: TASK_STATUS_META.queued.tagType, icon: ClockIcon },
+  running: { label: TASK_STATUS_META.running.label, type: TASK_STATUS_META.running.tagType, icon: ArrowDownIcon },
+  paused: { label: TASK_STATUS_META.paused.label, type: TASK_STATUS_META.paused.tagType, icon: PauseIcon },
+  done: { label: TASK_STATUS_META.done.label, type: TASK_STATUS_META.done.tagType, icon: CheckIcon },
+  error: { label: TASK_STATUS_META.error.label, type: TASK_STATUS_META.error.tagType, icon: WarnIcon },
+  cookie_expired: { label: TASK_STATUS_META.cookie_expired.label, type: TASK_STATUS_META.cookie_expired.tagType, icon: KeyIcon },
 };
 
-function taskTitle(t: TaskItem): string {
-  const uc = (t.metadata?.uc || t.metadata?.cloud || {}) as Record<string, string>;
-  if (uc.filename) return uc.filename;
-  if (t.source === 'magnet')
-    return t.source_url?.startsWith('magnet:') ? '磁力任务' : t.source_url || `任务 ${t.id}`;
-  if (t.source === 'torrent')
-    return (t.metadata as Record<string, { name?: string }>)?.torrentInfo?.name || '种子任务';
-  const clean = t.source_url?.split('?')[0]?.split('/').filter(Boolean).pop();
-  return clean || `任务 ${t.id}`;
-}
-
-function taskTotal(t: TaskItem): number {
-  const uc = (t.metadata?.uc || t.metadata?.cloud || {}) as Record<string, unknown>;
-  if (typeof uc.size === 'number' && uc.size > 0) return uc.size;
-  if (typeof t.metadata.total === 'number' && t.metadata.total > 0) return t.metadata.total;
-  return 0;
-}
-
-function downloadedBytes(t: TaskItem): number {
-  const total = taskTotal(t);
-  if (!total) return 0;
-  return total * (t.progress / 100);
-}
-
-function isFinishing(t: TaskItem): boolean {
-  return t.status === 'running' && t.progress >= 98;
-}
-
-function taskRemaining(t: TaskItem): string {
-  const total = taskTotal(t);
-  if (!total || t.status !== 'running') return '';
-  const dl = (total * t.progress) / 100;
-  const mb = Math.max(0, (total - dl) / 1048576);
-  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
-  if (mb >= 1) return `${mb.toFixed(1)} MB`;
-  return `${Math.max(0, Math.round(mb * 1024))} KB`;
-}
-
-function taskEta(t: TaskItem): string | null {
-  const total = taskTotal(t);
-  if (!total || t.speed <= 0) return null;
-  const dl = (total * t.progress) / 100;
-  const sec = Math.max(0, total - dl) / t.speed;
-  if (!Number.isFinite(sec) || sec <= 0 || sec > 3600 * 24) return null;
-  if (sec < 60) return `${Math.ceil(sec)} 秒`;
-  if (sec < 3600) return `${Math.floor(sec / 60)} 分 ${Math.ceil(sec % 60)} 秒`;
-  return `${Math.floor(sec / 3600)} 时 ${Math.floor((sec % 3600) / 60)} 分`;
-}
+const taskTitle = getTaskTitle;
+const taskTotal = getTaskTotalBytes;
+const downloadedBytes = getTaskDownloadedBytes;
+const isFinishing = isTaskFinishing;
+const taskRemaining = getTaskRemainingText;
+const taskEta = getTaskEta;
 
 onActivated(requestNotifyPermission);
 </script>

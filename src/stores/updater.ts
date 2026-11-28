@@ -1,31 +1,23 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
-import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
+import { STORAGE_KEYS } from '@/constants';
+import {
+  checkAppUpdate,
+  downloadAppUpdate,
+  installAppUpdate,
+  isDesktop,
+  isReleaseDesktop,
+} from '@/services/desktop';
+import type { UpdateInfo, UpdatePhase } from '@/types';
 import { version } from '../../package.json';
 
-interface UpdateInfo {
-  version: string;
-  notes: string;
-  publishedAt: string | null;
-}
-interface CheckResult {
-  currentVersion: string;
-  update: UpdateInfo | null;
-}
-type UpdateEvent =
-  | { event: 'progress'; downloaded: number; total: number | null }
-  | { event: 'downloaded' }
-  | { event: 'error'; message: string };
-type Phase = 'idle' | 'checking' | 'upToDate' | 'available' | 'downloading' | 'downloaded' | 'installing' | 'error';
-type InstallResult = { status: 'blocked'; reason: string } | { status: 'installed' };
-
 export const useUpdaterStore = defineStore('updater', () => {
-  const desktop = isTauri();
-  const canInstall = desktop && !import.meta.env.DEV;
-  const autoCheck = ref(localStorage.getItem('ucd2-auto-update') !== 'false');
+  const desktop = isDesktop();
+  const canInstall = isReleaseDesktop();
+  const autoCheck = ref(localStorage.getItem(STORAGE_KEYS.autoUpdate) !== 'false');
   const currentVersion = ref(version);
   const update = ref<UpdateInfo | null>(null);
-  const phase = ref<Phase>('idle');
+  const phase = ref<UpdatePhase>('idle');
   const error = ref('');
   const blockedReason = ref('');
   const downloadedBytes = ref(0);
@@ -34,14 +26,17 @@ export const useUpdaterStore = defineStore('updater', () => {
   const promptRequest = ref(0);
   const seenVersions = new Set<string>();
   const busy = computed(() => ['checking', 'downloading', 'installing'].includes(phase.value));
-  const progress = computed(() => totalBytes.value
-    ? Math.min(100, Math.floor(downloadedBytes.value / totalBytes.value * 100)) : 0);
+  const progress = computed(() =>
+    totalBytes.value
+      ? Math.min(100, Math.floor((downloadedBytes.value / totalBytes.value) * 100))
+      : 0,
+  );
   let startupTimer: number | undefined;
   let intervalTimer: number | undefined;
 
   function setAutoCheck(value: boolean) {
     autoCheck.value = value;
-    localStorage.setItem('ucd2-auto-update', String(value));
+    localStorage.setItem(STORAGE_KEYS.autoUpdate, String(value));
   }
 
   function promptForDownload() {
@@ -54,7 +49,7 @@ export const useUpdaterStore = defineStore('updater', () => {
     phase.value = 'checking';
     error.value = '';
     try {
-      const result = await invoke<CheckResult>('check_app_update');
+      const result = await checkAppUpdate();
       currentVersion.value = result.currentVersion;
       update.value = result.update;
       lastCheckedAt.value = new Date().toLocaleString('zh-CN');
@@ -77,7 +72,7 @@ export const useUpdaterStore = defineStore('updater', () => {
     error.value = '';
     blockedReason.value = '';
     try {
-      const result = await invoke<InstallResult>('install_app_update');
+      const result = await installAppUpdate();
       if (result.status === 'blocked') {
         blockedReason.value = result.reason;
         phase.value = 'downloaded';
@@ -95,17 +90,15 @@ export const useUpdaterStore = defineStore('updater', () => {
     blockedReason.value = '';
     downloadedBytes.value = 0;
     totalBytes.value = null;
-    const onEvent = new Channel<UpdateEvent>();
-    onEvent.onmessage = (event) => {
-      if (event.event === 'progress') {
-        downloadedBytes.value = event.downloaded;
-        totalBytes.value = event.total;
-      } else if (event.event === 'error') {
-        error.value = event.message;
-      }
-    };
     try {
-      await invoke('download_app_update', { onEvent });
+      await downloadAppUpdate((event) => {
+        if (event.event === 'progress') {
+          downloadedBytes.value = event.downloaded;
+          totalBytes.value = event.total;
+        } else if (event.event === 'error') {
+          error.value = event.message;
+        }
+      });
       phase.value = 'downloaded';
       // 后端在同一把安装锁内复核传输状态；忙碌时保留更新，之后仅手动安装。
       await install();
@@ -121,9 +114,12 @@ export const useUpdaterStore = defineStore('updater', () => {
       startupTimer = undefined;
       if (autoCheck.value) void check(false);
     }, 10_000);
-    intervalTimer = window.setInterval(() => {
-      if (autoCheck.value) void check(false);
-    }, 6 * 60 * 60 * 1000);
+    intervalTimer = window.setInterval(
+      () => {
+        if (autoCheck.value) void check(false);
+      },
+      6 * 60 * 60 * 1000,
+    );
   }
 
   function stop() {
@@ -134,8 +130,26 @@ export const useUpdaterStore = defineStore('updater', () => {
   }
 
   return {
-    desktop, canInstall, autoCheck, currentVersion, update, phase, error, blockedReason,
-    downloadedBytes, totalBytes, lastCheckedAt, promptRequest, busy, progress,
-    setAutoCheck, promptForDownload, check, download, install, start, stop,
+    desktop,
+    canInstall,
+    autoCheck,
+    currentVersion,
+    update,
+    phase,
+    error,
+    blockedReason,
+    downloadedBytes,
+    totalBytes,
+    lastCheckedAt,
+    promptRequest,
+    busy,
+    progress,
+    setAutoCheck,
+    promptForDownload,
+    check,
+    download,
+    install,
+    start,
+    stop,
   };
 });

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import { api } from '@/api';
+import { isImageFile } from '@/domain/files';
 import FileIcon from './FileIcon.vue';
 import type { FileNode } from '@/types';
 
@@ -12,7 +13,7 @@ watch(
   async () => {
     imageUrl.value = '';
     failed.value = false;
-    if (!props.node.is_dir && props.node.mime.startsWith('image/')) {
+    if (isImageFile(props.node)) {
       const id = props.node.id;
       const url = await api.downloadUrl(id, true).catch(() => '');
       if (props.node.id === id) imageUrl.value = url;

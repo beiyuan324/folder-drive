@@ -33,10 +33,11 @@
 ## 任务池与批次状态
 
 - [x] **Batch 0**：隔离 Worktree 初始化、基线验证、修复 `tsconfig.json`、落盘架构文档 (`ARCHITECTURE_MAP.md` / `ADR.md` / `PROGRESS.md`)
+- [x] **Batch 1**：Rust 基础设施归一（`backend/{config,winutil,db,error,util,models,crypto,settings}.rs`；8 个 lib 测试 + 1 个替换测试 + 12 个 cloud 集成测试全部通过）
 - [x] **Batch 2**：官方网盘模块归一与按平台拆分（`backend/cloud/*`，删除 `backend/uc.rs`；10 个 lib 测试 + 1 个替换测试 + 12 个 cloud 集成测试全部通过）
 - [x] **Batch 3**：文件树与存储迁移收口（`backend/files/{mod,storage}.rs`，唯一拥有 `files` 表；12 个 lib 测试 + 1 个替换测试 + 12 个 cloud 集成测试全部通过）
 - [x] **Batch 4**：任务调度拆分与解耦（`backend/tasks/{mod,store,sync}.rs`，`updater.rs` & `gopeed.rs`；15 个 lib 测试 + 1 个替换测试 + 12 个 cloud 集成测试全部通过）
 - [x] **Batch 5**：HTTP 路由薄层拆分（`backend/routes/*`）+ `tests/http_api.rs`（16 个 lib 测试 + 1 个替换测试 + 3 个 `http_api` 测试 + 12 个 cloud 测试全部通过）
-- [ ] **Batch 6**：前端核心层归一与领域逻辑抽取（`types` / `constants` / `utils` / `services/desktop` / `api` / `domain` / `composables` + Node 单元测试）
+- [x] **Batch 6**：前端核心层归一与领域逻辑抽取（`types` / `constants` / `utils` / `services/desktop` / `api` / `domain` / `composables` + `frontend-domain.test.mjs`；`vue-tsc` 通过、`npm test` 8/8 通过、`vite build` 4256 模块构建成功）
 - [ ] **Batch 7**：前端设计系统归一与巨型视图拆分（`styles/tokens.ts` + `components/files/*` + `components/downloads/*` + 补全错误反馈）
 - [ ] **Batch 8**：自动化架构守护（`scripts/arch-check.mjs` + 自测）+ CI 接入 + 全量终审

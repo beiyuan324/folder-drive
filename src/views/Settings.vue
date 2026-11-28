@@ -29,14 +29,19 @@ import {
 } from '@phosphor-icons/vue';
 import { useSettingsStore } from '@/stores/settings';
 import { api, getBase } from '@/api';
-import type { ThemeMode } from '@/types';
+import { useClipboard } from '@/composables/useClipboard';
+import { pickDirectory } from '@/services/desktop';
+import { normalizePath } from '@/utils/format';
+import type { HealthInfo, ThemeMode } from '@/types';
 import AppUpdateSettings from '@/components/AppUpdateSettings.vue';
 import DriveCredentialSettings from '@/components/DriveCredentialSettings.vue';
 
 const message = useMessage();
 const settings = useSettingsStore();
+const { copiedKey, copy } = useClipboard();
+const copiedPath = computed(() => copiedKey.value === 'storage-path');
 const credentials = ref<InstanceType<typeof DriveCredentialSettings> | null>(null);
-const health = ref<{ ok: boolean; gopeed: boolean; version: string } | null>(null);
+const health = ref<HealthInfo | null>(null);
 const base = ref('');
 const loading = ref(true);
 
@@ -46,13 +51,6 @@ const moveFiles = ref(true);
 const savingStorage = ref(false);
 const storageChanged = ref(false);
 const movedFiles = ref(0);
-const copiedPath = ref(false);
-
-function normalizePath(p: string): string {
-  return String(p || '')
-    .replace(/\\/g, '/')
-    .replace(/\/+$/, '');
-}
 
 const isCustomStorageDir = computed(() => {
   const info = settings.info;
@@ -61,28 +59,13 @@ const isCustomStorageDir = computed(() => {
 });
 
 async function copyStoragePath(pathText: string) {
-  if (!pathText) return;
-  try {
-    await navigator.clipboard.writeText(pathText);
-    copiedPath.value = true;
-    setTimeout(() => {
-      copiedPath.value = false;
-    }, 1800);
-    message.success('路径已复制');
-  } catch {
-    message.warning('复制失败，请手动复制');
-  }
+  await copy(pathText, 'storage-path', '路径已复制');
 }
 
 async function browseStorageDir() {
-  try {
-    // 系统目录选择器（Tauri 环境可用）；浏览器开发模式降级为手动输入
-    const { open } = await import('@tauri-apps/plugin-dialog');
-    const picked = await open({ directory: true, multiple: false, title: '选择网盘存储目录' });
-    if (typeof picked === 'string' && picked) storageDirInput.value = picked;
-  } catch {
-    message.info('当前环境不支持目录选择器，请直接输入路径');
-  }
+  const picked = await pickDirectory('选择网盘存储目录');
+  if (picked) storageDirInput.value = picked;
+  else message.info('当前环境不支持目录选择器或未选择目录，请直接输入路径');
 }
 
 async function saveStorageDir() {

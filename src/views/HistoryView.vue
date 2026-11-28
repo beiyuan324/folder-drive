@@ -10,27 +10,29 @@ import {
   PhMagnifyingGlass as SearchIcon,
 } from '@phosphor-icons/vue';
 import { api } from '@/api';
+import { useClipboard } from '@/composables/useClipboard';
+import {
+  TASK_STATUS_META,
+  getTaskShareLink,
+  getTaskSourceLabel,
+  getTaskTitle,
+  redownloadTask,
+} from '@/domain/tasks';
+import { formatDateTime, getErrorMessage } from '@/utils/format';
 import FileIcon from '@/components/FileIcon.vue';
-import type { DrivePlatform, TaskItem } from '@/types';
-import { driveNames } from '@/types';
+import type { TaskItem } from '@/types';
 
 const message = useMessage();
 const dialog = useDialog();
+const { copiedKey: copiedId, copy } = useClipboard();
 
 const history = ref<TaskItem[]>([]);
 const loading = ref(false);
 const searchQuery = ref('');
-const copiedId = ref<number | null>(null);
 
-const statusMeta: Record<
-  string,
-  { label: string; type: 'success' | 'error' | 'warning' | 'info' | 'default' }
-> = {
-  done: { label: '已完成', type: 'success' },
-  error: { label: '失败', type: 'error' },
-  cookie_expired: { label: 'Cookie 失效', type: 'warning' },
-  replaced: { label: '已替换', type: 'info' },
-};
+const statusMeta = TASK_STATUS_META;
+const fmtTime = formatDateTime;
+const fileName = getTaskTitle;
 
 const filteredHistory = computed(() => {
   const q = searchQuery.value.trim().toLowerCase();
@@ -47,7 +49,7 @@ async function load() {
   try {
     history.value = await api.history();
   } catch (e) {
-    message.error((e as Error).message);
+    message.error(getErrorMessage(e));
   } finally {
     loading.value = false;
   }
@@ -57,65 +59,14 @@ onActivated(load);
 
 async function reDownload(t: TaskItem) {
   try {
-    if (t.source === 'quark' || t.source === 'baidu' || t.source === 'xunlei') {
-      await api.redownloadShare(t.id);
-      message.success('已重新解析官方直链并创建任务');
-    } else if (t.source === 'uc') {
-      const uc = (t.metadata?.uc || {}) as Record<string, string>;
-      if (!uc.shareLink) return message.error('缺少原始分享链接，无法重新下载');
-      const r = await api.ucParse(uc.shareLink);
-      let f = r.files.find((x) => x.fid === uc.fid);
-      let parentFid = r.pdirFid;
-      const pending = r.files.filter((x) => !x.file).map((x) => x.fid);
-      if (uc.parentFid) pending.unshift(uc.parentFid);
-      const visited = new Set<string>();
-      while (!f && pending.length) {
-        const parent = pending.shift()!;
-        if (visited.has(parent)) continue;
-        visited.add(parent);
-        const result = await api.listShareFolder(r, parent);
-        f = result.files.find((x) => x.fid === uc.fid);
-        if (f) parentFid = parent;
-        else pending.push(...result.files.filter((x) => !x.file).map((x) => x.fid));
-      }
-      if (!f) return message.error('分享中已找不到该文件');
-      await api.ucDownload({
-        shareId: r.shareId,
-        stoken: r.session.stoken,
-        fid: f.fid,
-        shareFidToken: f.share_fid_token,
-        filename: f.name,
-        size: f.size,
-        ctoken: r.session.ctoken,
-        cookies: r.session.cookies,
-        shareLink: r.shareLink,
-        parentFid,
-      });
-      message.success('已创建重新下载任务');
-    } else {
-      await api.createTask({ source: t.source, url: t.source_url });
-      message.success('已创建重新下载任务');
-    }
+    message.success(await redownloadTask(t));
   } catch (e) {
-    message.error((e as Error).message);
+    message.error(getErrorMessage(e));
   }
 }
 
 async function copyLink(t: TaskItem) {
-  const link =
-    (t.metadata?.cloud as Record<string, string> | undefined)?.shareLink
-      || (t.metadata?.uc as Record<string, string> | undefined)?.shareLink
-      || t.source_url;
-  try {
-    await navigator.clipboard.writeText(link);
-    copiedId.value = t.id;
-    setTimeout(() => {
-      if (copiedId.value === t.id) copiedId.value = null;
-    }, 1800);
-    message.success('链接已复制到剪贴板');
-  } catch {
-    message.warning('复制失败，请手动复制');
-  }
+  await copy(getTaskShareLink(t), t.id, '链接已复制到剪贴板');
 }
 
 function clearAll() {
@@ -130,26 +81,11 @@ function clearAll() {
         history.value = [];
         message.success(`已清空 ${r.deleted} 条记录`);
       } catch (e) {
-        message.error((e as Error).message);
+        message.error(getErrorMessage(e));
         return false;
       }
     },
   });
-}
-
-function fmtTime(iso: string | null) {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-function fileName(t: TaskItem): string {
-  const uc = (t.metadata?.uc || t.metadata?.cloud || {}) as Record<string, string>;
-  return (
-    uc.filename || (t.metadata.torrentInfo as { name?: string } | undefined)?.name
-      || t.source_url?.split('?')[0]?.split('/').filter(Boolean).pop() || `任务 ${t.id}`
-  );
 }
 </script>
 
@@ -204,12 +140,10 @@ function fileName(t: TaskItem): string {
               </div>
             </td>
             <td>
-              <span class="source-tag">{{
-                driveNames[t.source as DrivePlatform] || t.source.toUpperCase()
-              }}</span>
+              <span class="source-tag">{{ getTaskSourceLabel(t.source) }}</span>
             </td>
             <td>
-              <n-tag size="small" :type="statusMeta[t.status]?.type || 'default'" :bordered="false">
+              <n-tag size="small" :type="statusMeta[t.status]?.tagType || 'default'" :bordered="false">
                 {{ statusMeta[t.status]?.label || t.status }}
               </n-tag>
               <div v-if="t.error" class="err muted" :title="t.error">{{ t.error }}</div>

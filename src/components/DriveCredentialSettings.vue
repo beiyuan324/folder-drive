@@ -2,10 +2,10 @@
 import { onActivated, reactive, ref } from 'vue';
 import { NButton, NInput, NSpace, NTabPane, NTabs, NTag, useMessage } from 'naive-ui';
 import { api } from '@/api';
-import { driveNames } from '@/types';
+import { DRIVE_NAMES, DRIVE_PLATFORMS } from '@/constants';
 import type { DriveCredential, DrivePlatform } from '@/types';
 
-const platforms: DrivePlatform[] = ['uc', 'quark', 'baidu', 'xunlei'];
+const platforms = DRIVE_PLATFORMS;
 const active = ref<DrivePlatform>('uc');
 const configured = reactive<Record<DrivePlatform, boolean>>({
   uc: false, quark: false, baidu: false, xunlei: false,
@@ -66,7 +66,7 @@ async function clear(platform: DrivePlatform) {
 
 <template>
   <n-tabs v-model:value="active" type="line">
-    <n-tab-pane v-for="platform in platforms" :key="platform" :name="platform" :tab="driveNames[platform]">
+    <n-tab-pane v-for="platform in platforms" :key="platform" :name="platform" :tab="DRIVE_NAMES[platform]">
       <div class="credential-fields">
         <label :for="`credential-${platform}-cookie`">Cookie</label>
         <n-input
@@ -87,8 +87,8 @@ async function clear(platform: DrivePlatform) {
           <n-input v-model:value="inputs.xunlei.clientVersion" :input-props="{ id: 'credential-client-version' }" placeholder="同一请求中的 X-Client-Version（可选），留空保留原值" />
         </template>
         <n-space align="center">
-          <n-button type="primary" size="small" :loading="busy" :aria-label="`保存 ${driveNames[platform]} 凭据`" @click="save(platform)">保存</n-button>
-          <n-button size="small" :disabled="!configured[platform] || busy" :aria-label="`清除 ${driveNames[platform]} 凭据`" @click="clear(platform)">清除</n-button>
+          <n-button type="primary" size="small" :loading="busy" :aria-label="`保存 ${DRIVE_NAMES[platform]} 凭据`" @click="save(platform)">保存</n-button>
+          <n-button size="small" :disabled="!configured[platform] || busy" :aria-label="`清除 ${DRIVE_NAMES[platform]} 凭据`" @click="clear(platform)">清除</n-button>
           <n-tag :type="configured[platform] ? 'success' : 'default'" size="small" :bordered="false">
             {{ configured[platform] ? '已配置' : '未配置' }}
           </n-tag>
