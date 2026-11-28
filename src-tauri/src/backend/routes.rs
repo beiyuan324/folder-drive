@@ -21,17 +21,14 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 
 use super::cloud::{self, DriveFile};
-use super::crypto::{
-    decrypt_secret, delete_setting, encrypt_secret, get_setting, get_uc_cookie, has_uc_cookie,
-    set_setting, set_uc_cookie,
-};
 use super::error::{ApiError, ApiResult};
 use super::files::{self, RenamePatch};
-use super::models::{download_config_json, ParentRef};
-use super::tasks::{ConfigPatch, CreateTaskParams};
+use super::models::ParentRef;
+use super::settings::{self, DownloadConfigPatch};
+use super::tasks::CreateTaskParams;
 use super::util::{
-    basename_of, canonical_path, encode_uri_component, is_previewable, mime_of, norm_path, now_ms,
-    relative_suffix, resolve_path, value_i64,
+    basename_of, canonical_path, encode_uri_component, is_previewable, json_field_string, json_i64,
+    mime_of, norm_path, now_ms, random_hex, relative_suffix, resolve_path, sanitize_filename,
 };
 use super::AppState;
 
@@ -263,7 +260,7 @@ fn settings_payload(state: &AppState) -> Value {
             "port": state.gopeed.port(),
             "base": state.gopeed.base(),
         },
-        "download": download_config_json(&config),
+        "download": config,
     })
 }
 
@@ -286,7 +283,9 @@ async fn set_storage_dir(
         .and_then(|o| o.get("moveFiles"))
         .map(|v| v != &Value::Bool(false))
         .unwrap_or(true);
-    let guard = state.update_gate.begin_storage_change()
+    let guard = state
+        .update_gate
+        .begin_storage_change()
         .map_err(|error| ApiError::with_kind(503, error, "storage_busy"))?;
     let current = state.storage.get();
     let target = if raw.is_empty() {
@@ -328,7 +327,7 @@ async fn set_storage_dir(
             return Err(ApiError::bad_request("新旧存储目录不能互相包含"));
         }
         let raw = if raw.is_empty() { raw } else { norm_path(&target) };
-        let probe = target.join(format!(".folder-drive-write-{}-{}", now_ms(), random_suffix()));
+        let probe = target.join(format!(".folder-drive-write-{}-{}", now_ms(), random_hex(8)));
         let probe_file = std::fs::OpenOptions::new()
             .write(true).create_new(true).open(&probe)
             .map_err(|e| ApiError::from_io(&e))?;
@@ -341,11 +340,7 @@ async fn set_storage_dir(
             let mut db = worker.db.lock().unwrap();
             let tx = db.transaction().map_err(ApiError::from_db)?;
             tx.execute("DELETE FROM files", []).map_err(ApiError::from_db)?;
-            tx.execute(
-                "INSERT INTO settings (key, value, updated_at) VALUES ('storage_dir', ?1, ?2)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-                rusqlite::params![raw, super::util::now_iso()],
-            ).map_err(ApiError::from_db)?;
+            settings::set_storage_dir_in_tx(&tx, &raw)?;
             tx.commit().map_err(ApiError::from_db)?;
             worker.storage.set(target);
             (0, 0)
@@ -362,34 +357,22 @@ async fn set_storage_dir(
     Ok(Json(payload))
 }
 
-fn random_suffix() -> String {
-    use rand_core::{OsRng, RngCore};
-    format!("{:x}", OsRng.next_u64())
-}
-
-fn parent_from_query(query: &HashMap<String, String>) -> ParentRef {
-    match query.get("parent") {
-        None => ParentRef::Root,
-        Some(value) if value == "root" => ParentRef::Root,
-        Some(value) => value
-            .parse::<i64>()
-            .map(ParentRef::Id)
-            .unwrap_or(ParentRef::Invalid),
-    }
-}
-
 async fn list_files(
     State(state): State<Arc<AppState>>,
     Query(query): Query<HashMap<String, String>>,
 ) -> ApiResult<Json<Vec<super::models::FileDto>>> {
-    let parent = parent_from_query(&query);
-    let guard = state.update_gate.enter()
+    let parent = ParentRef::parse_str(query.get("parent").map(String::as_str));
+    let guard = state
+        .update_gate
+        .enter()
         .map_err(|error| ApiError::with_kind(503, error, "storage_busy"))?;
     let items = tokio::task::spawn_blocking(move || {
         let _guard = guard;
         let storage = state.storage.get();
         files::list_dir(&state.db, &storage, &parent)
-    }).await.map_err(|error| ApiError::internal(format!("读取目录失败: {error}")))??;
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("读取目录失败: {error}")))??;
     Ok(Json(items))
 }
 
@@ -583,10 +566,10 @@ async fn make_dir(
     BodyJson(body): BodyJson,
 ) -> ApiResult<(StatusCode, Json<super::models::FileDto>)> {
     let object = body.as_object();
-    let Some(name) = object.and_then(|o| o.get("name")).map(value_to_string) else {
+    let Some(name) = object.and_then(|o| o.get("name")).map(json_field_string) else {
         return Err(ApiError::bad_request("缺少目录名"));
     };
-    let parent = ParentRef::parse(object.and_then(|o| o.get("parent")));
+    let parent = ParentRef::parse_json(object.and_then(|o| o.get("parent")));
     let storage = state.storage.get();
     let db = state.db.lock().unwrap();
     let dto = files::mkdir(&db, &storage, &name, &parent)?;
@@ -602,9 +585,9 @@ async fn patch_file(
     if !object.contains_key("name") && !object.contains_key("parent") {
         return Err(ApiError::bad_request("没有可更新的字段"));
     }
-    let name = object.get("name").map(value_to_string);
+    let name = object.get("name").map(json_field_string);
     let parent = if object.contains_key("parent") {
-        match ParentRef::parse(object.get("parent")) {
+        match ParentRef::parse_json(object.get("parent")) {
             ParentRef::Root => Some(None),
             ParentRef::Id(id) => Some(Some(id)),
             ParentRef::Invalid => return Err(ApiError::not_found("目录不存在")),
@@ -670,7 +653,7 @@ async fn upload_files(
     if files_to_register.is_empty() {
         return Err(ApiError::bad_request("未收到文件"));
     }
-    let parent = parse_parent_string(parent_raw.as_deref());
+    let parent = ParentRef::parse_str(parent_raw.as_deref());
     let storage = state.storage.get();
     let db = state.db.lock().unwrap();
     let mut result = Vec::new();
@@ -709,12 +692,12 @@ async fn upload_tmp(
         let _ = std::fs::remove_file(tmp);
         return Err(ApiError::bad_request("仅支持 .torrent 文件"));
     }
-    let dir = state.paths.data_dir.join("tmp").join("torrents");
+    let dir = state.paths.tmp_torrents_dir.clone();
     std::fs::create_dir_all(&dir).map_err(|e| ApiError::from_io(&e))?;
     let file_name = tmp
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| format!("{}-{}.torrent", now_ms(), random_suffix()));
+        .unwrap_or_else(|| format!("{}-{}.torrent", now_ms(), random_hex(8)));
     let dest = dir.join(file_name);
     std::fs::rename(&tmp, &dest).map_err(|e| ApiError::from_io(&e))?;
     let name = dest
@@ -729,14 +712,14 @@ async fn save_multipart_field(
     data_dir: &Path,
     original: &str,
 ) -> ApiResult<PathBuf> {
-    let dir = data_dir.join("tmp");
-    tokio::fs::create_dir_all(&dir)
+    let dir = &super::config::Paths::new(data_dir).tmp_dir;
+    tokio::fs::create_dir_all(dir)
         .await
         .map_err(|e| ApiError::from_io(&e))?;
     let path = dir.join(format!(
         "{}-{}-{}",
         now_ms(),
-        random_suffix(),
+        random_hex(8),
         basename_of(original)
     ));
     let mut file = tokio::fs::File::create(&path)
@@ -761,25 +744,6 @@ async fn save_multipart_field(
     Ok(path)
 }
 
-fn parse_parent_string(raw: Option<&str>) -> ParentRef {
-    match raw {
-        None | Some("root") => ParentRef::Root,
-        Some(value) => value
-            .trim()
-            .parse::<i64>()
-            .map(ParentRef::Id)
-            .unwrap_or(ParentRef::Invalid),
-    }
-}
-
-fn value_to_string(value: &Value) -> String {
-    match value {
-        Value::String(s) => s.clone(),
-        Value::Null => "null".to_string(),
-        _ => value.to_string(),
-    }
-}
-
 async fn list_tasks(
     State(state): State<Arc<AppState>>,
 ) -> ApiResult<Json<Vec<super::models::TaskDto>>> {
@@ -798,23 +762,25 @@ async fn create_task(
         .to_string();
     let params = CreateTaskParams {
         source,
-        url: object.and_then(|o| o.get("url")).map(value_to_string),
-        torrent_id: value_i64(object.and_then(|o| o.get("torrentId"))),
+        url: object.and_then(|o| o.get("url")).map(json_field_string),
+        torrent_id: json_i64(object.and_then(|o| o.get("torrentId"))),
         torrent_name: object
             .and_then(|o| o.get("torrentName"))
-            .map(value_to_string),
-        filename: object.and_then(|o| o.get("filename")).map(value_to_string),
+            .map(json_field_string),
+        filename: object
+            .and_then(|o| o.get("filename"))
+            .map(json_field_string),
         headers: object.and_then(|o| o.get("headers")).cloned(),
         uc: object.and_then(|o| o.get("uc")).cloned(),
         cloud: object.and_then(|o| o.get("cloud")).cloned(),
-        connections: value_i64(object.and_then(|o| o.get("connections"))),
+        connections: json_i64(object.and_then(|o| o.get("connections"))),
     };
     let task = state.tasks.create(params).await?;
     Ok((StatusCode::CREATED, Json(task)))
 }
 
 async fn task_config(State(state): State<Arc<AppState>>) -> ApiResult<Json<Value>> {
-    Ok(Json(download_config_json(&state.tasks.get_config())))
+    Ok(Json(json!(state.tasks.get_config())))
 }
 
 async fn update_task_config(
@@ -827,13 +793,13 @@ async fn update_task_config(
     }
     let result = state
         .tasks
-        .set_config(ConfigPatch {
+        .set_config(DownloadConfigPatch {
             uc_connections: object.and_then(|o| o.get("ucConnections")).cloned(),
             http_connections: object.and_then(|o| o.get("httpConnections")).cloned(),
             max_running: object.and_then(|o| o.get("maxRunning")).cloned(),
         })
         .await?;
-    Ok(Json(download_config_json(&result)))
+    Ok(Json(json!(result)))
 }
 
 async fn get_task(
@@ -876,24 +842,17 @@ async fn delete_task(
 }
 
 fn cloud_credential(state: &AppState, platform: &str) -> ApiResult<Value> {
-    cloud::platform_name(platform)?;
     let db = state.db.lock().unwrap();
-    let encrypted = get_setting(&db, &format!("cloud_{platform}"), "");
-    if encrypted.is_empty() {
-        return Ok(json!({}));
-    }
-    let plain = decrypt_secret(&state.paths.data_dir, &encrypted);
-    serde_json::from_str(&plain).map_err(|_| ApiError::internal("网盘凭据读取失败，请重新保存"))
+    settings::get_cloud_credential(&db, &state.paths.data_dir, platform)
 }
 
 async fn cloud_credential_status(
     State(state): State<Arc<AppState>>,
     AxumPath(platform): AxumPath<String>,
 ) -> ApiResult<Json<Value>> {
-    let credential = cloud_credential(&state, &platform)?;
-    Ok(Json(
-        json!({ "configured": credential.as_object().is_some_and(|o| o.values().any(|v| v.as_str().is_some_and(|s| !s.is_empty()))) }),
-    ))
+    let db = state.db.lock().unwrap();
+    let configured = settings::cloud_credential_configured(&db, &state.paths.data_dir, &platform)?;
+    Ok(Json(json!({ "configured": configured })))
 }
 
 async fn save_cloud_credential(
@@ -901,42 +860,8 @@ async fn save_cloud_credential(
     AxumPath(platform): AxumPath<String>,
     BodyJson(body): BodyJson,
 ) -> ApiResult<Json<Value>> {
-    cloud::platform_name(&platform)?;
-    let fields: &[&str] = if platform == "xunlei" {
-        &[
-            "cookie",
-            "authorization",
-            "captchaToken",
-            "deviceId",
-            "clientVersion",
-        ]
-    } else {
-        &["cookie"]
-    };
-    let mut credential = cloud_credential(&state, &platform)?;
-    for key in fields {
-        if let Some(value) = body.get(*key) {
-            let value = value
-                .as_str()
-                .ok_or_else(|| ApiError::bad_request("凭据必须为文本"))?
-                .trim();
-            if value.contains(['\r', '\n']) {
-                return Err(ApiError::bad_request("请粘贴单个请求头的值，不能包含换行"));
-            }
-            if !value.is_empty() {
-                credential[*key] = json!(value);
-            }
-        }
-    }
-    if credential.as_object().is_none_or(|o| o.is_empty()) {
-        return Err(ApiError::bad_request("请输入凭据"));
-    }
     let db = state.db.lock().unwrap();
-    set_setting(
-        &db,
-        &format!("cloud_{platform}"),
-        &encrypt_secret(&state.paths.data_dir, &credential.to_string()),
-    );
+    settings::save_cloud_credential(&db, &state.paths.data_dir, &platform, &body)?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -944,9 +869,8 @@ async fn clear_cloud_credential(
     State(state): State<Arc<AppState>>,
     AxumPath(platform): AxumPath<String>,
 ) -> ApiResult<Json<Value>> {
-    cloud::platform_name(&platform)?;
     let db = state.db.lock().unwrap();
-    delete_setting(&db, &format!("cloud_{platform}"));
+    settings::clear_cloud_credential(&db, &platform)?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -1012,18 +936,7 @@ async fn create_cloud_download(
     if file.fid.is_empty() || file.name.is_empty() {
         return Err(ApiError::bad_request("文件 ID 或名称为空"));
     }
-    let filename: String = basename_of(&file.name)
-        .chars()
-        .map(|c| {
-            if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect::<String>()
-        .trim_end_matches(['.', ' '])
-        .to_string();
+    let filename = sanitize_filename(&file.name);
     if filename.is_empty() || filename == "." || filename == ".." {
         return Err(ApiError::bad_request("文件名无效"));
     }
@@ -1134,7 +1047,7 @@ async fn uc_parse(
         .unwrap_or("");
     let saved = {
         let db = state.db.lock().unwrap();
-        get_uc_cookie(&db, &state.paths.data_dir)
+        settings::get_uc_cookie(&db, &state.paths.data_dir)
     };
     let cookie = if supplied.is_empty() {
         saved
@@ -1184,7 +1097,7 @@ async fn uc_list_folder(
     // 优先采用最新保存的 Cookie，避免前端旧会话在 Cookie 更新后仍使用过期凭据。
     let saved = {
         let db = state.db.lock().unwrap();
-        get_uc_cookie(&db, &state.paths.data_dir)
+        settings::get_uc_cookie(&db, &state.paths.data_dir)
     };
     let (cookies, ctoken) = super::uc::merge_cookies_with_ctoken(cookies, &saved, ctoken);
     let files = super::uc::list_folder(&state.client, share_id, stoken, pdir, &ctoken, &cookies)
@@ -1228,7 +1141,7 @@ async fn uc_download(
     // 优先采用最新保存的 Cookie：Cookie 过期重新保存后，解析页旧会话不应继续用旧凭据。
     let saved = {
         let db = state.db.lock().unwrap();
-        get_uc_cookie(&db, &state.paths.data_dir)
+        settings::get_uc_cookie(&db, &state.paths.data_dir)
     };
     let (cookies, ctoken) = super::uc::merge_cookies_with_ctoken(cookies, &saved, ctoken);
     let url = super::uc::resolve_download(
@@ -1267,7 +1180,7 @@ async fn uc_download(
         "parentFid": object.and_then(|o| o.get("parentFid")).and_then(Value::as_str),
         "shareLink": object.and_then(|o| o.get("shareLink")).and_then(Value::as_str).unwrap_or(""),
         "filename": object.and_then(|o| o.get("filename")).and_then(Value::as_str).unwrap_or(""),
-        "size": value_i64(object.and_then(|o| o.get("size"))).unwrap_or(0),
+        "size": json_i64(object.and_then(|o| o.get("size"))).unwrap_or(0),
         "retryCount": 0,
         "lastRefreshAt": 0,
     });
@@ -1278,11 +1191,13 @@ async fn uc_download(
             url: Some(url),
             torrent_id: None,
             torrent_name: None,
-            filename: object.and_then(|o| o.get("filename")).map(value_to_string),
+            filename: object
+                .and_then(|o| o.get("filename"))
+                .map(json_field_string),
             headers: Some(headers),
             uc: Some(uc_meta),
             cloud: None,
-            connections: value_i64(object.and_then(|o| o.get("connections"))),
+            connections: json_i64(object.and_then(|o| o.get("connections"))),
         })
         .await?;
     Ok((StatusCode::CREATED, Json(task)))
@@ -1290,7 +1205,7 @@ async fn uc_download(
 
 async fn cookie_status(State(state): State<Arc<AppState>>) -> ApiResult<Json<Value>> {
     let db = state.db.lock().unwrap();
-    Ok(Json(json!({ "hasCookie": has_uc_cookie(&db) })))
+    Ok(Json(json!({ "hasCookie": settings::has_uc_cookie(&db) })))
 }
 
 async fn save_cookie(
@@ -1306,13 +1221,13 @@ async fn save_cookie(
         return Err(ApiError::bad_request("Cookie 不能为空"));
     }
     let db = state.db.lock().unwrap();
-    set_uc_cookie(&db, &state.paths.data_dir, cookie);
+    settings::save_uc_cookie(&db, &state.paths.data_dir, cookie);
     Ok(Json(json!({ "ok": true })))
 }
 
 async fn clear_cookie(State(state): State<Arc<AppState>>) -> ApiResult<Json<Value>> {
     let db = state.db.lock().unwrap();
-    delete_setting(&db, "uc_cookie");
+    settings::clear_uc_cookie(&db);
     Ok(Json(json!({ "ok": true })))
 }
 

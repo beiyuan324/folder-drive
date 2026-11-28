@@ -2,24 +2,18 @@ pub mod backend;
 mod updater;
 
 use std::fs;
-use std::path::PathBuf;
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use backend::config::{resolve_data_dir, storage_dir_override};
-use backend::winutil::terminate_pid;
+use backend::config::{port_file_path, resolve_data_dir, storage_dir_override};
+use backend::winutil::{
+    force_exit, reveal_in_folder as win_reveal_in_folder, strip_verbatim, terminate_process_tree,
+};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, RunEvent, WindowEvent};
 
 const MAIN_LABEL: &str = "main";
-
-/// 后端端口文件：%APPDATA%/folder-drive/server.port。
-/// Rust 后端绑定端口后立即写入，前端仍沿用原有 invoke + 文件回退探测逻辑。
-fn port_file_path() -> PathBuf {
-    resolve_data_dir().join("server.port")
-}
 
 /// 读取后端实际监听端口。后端已在 Tauri 进程内启动，但保留文件轮询以兼容
 /// 开发服务器、启动竞态和旧数据目录。
@@ -40,30 +34,7 @@ async fn get_server_port() -> Result<u16, String> {
 /// 在资源管理器中显示本地文件/目录：文件用 explorer /select 定位，目录直接打开。
 #[tauri::command]
 fn reveal_in_folder(path: String) -> Result<(), String> {
-    let win_path = path.replace('/', "\\");
-    let p = PathBuf::from(&win_path);
-    let mut cmd = Command::new("explorer.exe");
-    if p.is_dir() {
-        cmd.arg(&win_path);
-    } else {
-        cmd.arg("/select,").arg(&win_path);
-    }
-    cmd.spawn().map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-// 强杀自身：避免 WebView2/CRT 清理阶段的退出卡顿。
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn GetCurrentProcess() -> *mut std::ffi::c_void;
-    fn TerminateProcess(process: *mut std::ffi::c_void, exit_code: u32) -> i32;
-}
-
-fn force_exit(code: u32) -> ! {
-    unsafe {
-        TerminateProcess(GetCurrentProcess(), code);
-    }
-    std::process::exit(code as i32)
+    win_reveal_in_folder(&path)
 }
 
 /// Tauri 退出时需要清理的 gopeed pid。Rust 后端与 UI 是同一进程。
@@ -73,16 +44,7 @@ struct BackendChild {
 
 fn kill_backend(pid_sink: &Arc<Mutex<Option<u32>>>) {
     if let Some(pid) = *pid_sink.lock().unwrap() {
-        terminate_pid(pid);
-        // gopeed 可能启动辅助子进程；异步 taskkill 兜底，不阻塞托盘退出。
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            let _ = Command::new("taskkill")
-                .args(["/PID", &pid.to_string(), "/T", "/F"])
-                .creation_flags(0x0800_0000)
-                .spawn();
-        }
+        terminate_process_tree(pid);
     }
 }
 
@@ -137,12 +99,6 @@ fn show_main_window(app: &tauri::AppHandle) {
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
-}
-
-/// 去掉 Windows 资源路径的 \\?\ 前缀。Command 通常能处理长路径，但普通路径更兼容。
-fn strip_verbatim(path: &std::path::Path) -> PathBuf {
-    let text = path.to_string_lossy();
-    PathBuf::from(text.strip_prefix("\\\\?\\").unwrap_or(&text))
 }
 
 fn start_backend(app: &tauri::AppHandle, pid_sink: Arc<Mutex<Option<u32>>>) {

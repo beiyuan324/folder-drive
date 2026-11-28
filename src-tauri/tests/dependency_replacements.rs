@@ -8,7 +8,10 @@ fn os_randomness_preserves_existing_secret_format() {
     let dir = std::env::temp_dir().join(format!(
         "folder-drive-crypto-test-{}-{}",
         std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos(),
     ));
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join(".secret"), [0u8; 32]).unwrap();
@@ -22,7 +25,11 @@ fn os_randomness_preserves_existing_secret_format() {
         let parts: Vec<_> = payload.split(':').collect();
         assert_eq!(parts.len(), 4);
         assert_eq!(parts[0], "v1");
-        let decode = |text| base64::engine::general_purpose::STANDARD.decode(text).unwrap();
+        let decode = |text| {
+            base64::engine::general_purpose::STANDARD
+                .decode(text)
+                .unwrap()
+        };
         assert_eq!(decode(parts[1]).len(), 12);
         assert_eq!(decode(parts[2]).len(), 16);
         assert_eq!(decrypt_secret(&dir, payload), "中文凭据; token=abc");

@@ -3,9 +3,9 @@
 //! - 数据目录：%APPDATA%/folder-drive（env FOLDER_DRIVE_DATA_DIR 可覆盖，测试/开发用）
 //! - 存储根目录：默认 %APPDATA%/folder-drive/storage（env FOLDER_DRIVE_STORAGE_DIR 可覆盖），
 //!   运行时可由设置接口切换（Arc<RwLock> 全局态）。
-//! - 所有路径统一正斜杠存 DB（norm_path），FS 操作用原生 PathBuf。
+//! - 所有路径统一正斜杠存储（norm_path），FS 操作用原生 PathBuf。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 #[derive(Debug, Clone)]
@@ -15,16 +15,27 @@ pub struct Paths {
     pub db_dir: PathBuf,
     pub db_file: PathBuf,
     pub port_file: PathBuf,
+    pub secret_file: PathBuf,
+    pub access_log_file: PathBuf,
+    pub tmp_dir: PathBuf,
+    pub tmp_torrents_dir: PathBuf,
+    pub torrents_dir: PathBuf,
 }
 
 impl Paths {
-    pub fn new(data_dir: &std::path::Path) -> Self {
+    pub fn new(data_dir: &Path) -> Self {
+        let tmp_dir = data_dir.join("tmp");
         Paths {
             data_dir: data_dir.to_path_buf(),
             gopeed_dir: data_dir.join("gopeed"),
             db_dir: data_dir.join("data"),
             db_file: data_dir.join("data").join("folder-drive.db"),
             port_file: data_dir.join("server.port"),
+            secret_file: data_dir.join(".secret"),
+            access_log_file: data_dir.join("access.log"),
+            tmp_torrents_dir: tmp_dir.join("torrents"),
+            tmp_dir,
+            torrents_dir: data_dir.join("torrents"),
         }
     }
 }
@@ -43,6 +54,11 @@ pub fn resolve_data_dir() -> PathBuf {
     PathBuf::from(home).join(".folder-drive")
 }
 
+/// 后端端口文件：%APPDATA%/folder-drive/server.port
+pub fn port_file_path() -> PathBuf {
+    Paths::new(&resolve_data_dir()).port_file
+}
+
 /// 网盘存储目录 env 覆盖（测试/开发用），无则 None
 pub fn storage_dir_override() -> Option<PathBuf> {
     std::env::var("FOLDER_DRIVE_STORAGE_DIR")
@@ -51,10 +67,7 @@ pub fn storage_dir_override() -> Option<PathBuf> {
 }
 
 /// 默认存储根目录（= storage_dir 覆盖值，否则 data_dir/storage）
-pub fn default_storage_dir(
-    data_dir: &std::path::Path,
-    override_dir: Option<&std::path::Path>,
-) -> PathBuf {
+pub fn default_storage_dir(data_dir: &Path, override_dir: Option<&Path>) -> PathBuf {
     match override_dir {
         Some(p) => p.to_path_buf(),
         None => data_dir.join("storage"),

@@ -6,19 +6,19 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use rand_core::{OsRng, RngCore};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
-use super::config::Storage;
-use super::crypto::{get_uc_cookie, set_setting};
+use super::config::{Paths, Storage};
 use super::error::{ApiError, ApiResult};
 use super::files;
 use super::gopeed::{GopeedEvent, GopeedManager};
 use super::models::{DownloadConfigDto, TaskDto};
+use super::settings::{self, DownloadConfigPatch};
 use super::uc;
 use super::util::{
-    basename_of, move_path, norm_path, now_iso, now_ms, relative_suffix, unique_path, value_i64,
+    basename_of, json_i64, json_u64, json_value_string, move_path, norm_path, now_iso, now_ms,
+    random_u64, relative_suffix, replace_windows_reserved_chars, unique_path,
 };
 
 #[derive(Debug, Clone)]
@@ -93,15 +93,11 @@ fn read_row(db: &Connection, id: i64) -> ApiResult<Option<TaskRow>> {
 }
 
 fn rows(db: &Connection, sql: &str) -> ApiResult<Vec<TaskRow>> {
-    let mut stmt = db
-        .prepare(sql)
-        .map_err(ApiError::from_db)?;
+    let mut stmt = db.prepare(sql).map_err(ApiError::from_db)?;
     let mapped = stmt
         .query_map([], task_from_sql)
         .map_err(ApiError::from_db)?;
-    mapped
-        .map(|r| r.map_err(ApiError::from_db))
-        .collect()
+    mapped.map(|r| r.map_err(ApiError::from_db)).collect()
 }
 
 #[derive(Debug, Clone)]
@@ -115,13 +111,6 @@ pub struct CreateTaskParams {
     pub uc: Option<Value>,
     pub cloud: Option<Value>,
     pub connections: Option<i64>,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct ConfigPatch {
-    pub uc_connections: Option<Value>,
-    pub http_connections: Option<Value>,
-    pub max_running: Option<Value>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -220,47 +209,16 @@ impl TaskService {
     /// 读取下载参数（存 settings，重启后保留）。
     pub fn get_config(&self) -> DownloadConfigDto {
         let db = self.db.lock().unwrap();
-        DownloadConfigDto {
-            uc_connections: self.get_setting_locked(&db, "uc_connections", 300),
-            http_connections: self.get_setting_locked(&db, "http_connections", 0),
-            max_running: self.get_setting_locked(&db, "max_running", 3),
-        }
+        settings::get_download_config(&db)
     }
 
-    fn get_setting_locked(&self, db: &Connection, key: &str, default: i64) -> i64 {
-        db.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
-            r.get::<_, String>(0)
-        })
-        .ok()
-        .and_then(|v| v.parse::<f64>().ok())
-        .filter(|v| v.is_finite())
-        .map(|v| v as i64)
-        .unwrap_or(default)
-    }
-
-    pub async fn set_config(&self, patch: ConfigPatch) -> ApiResult<DownloadConfigDto> {
-        {
+    pub async fn set_config(&self, patch: DownloadConfigPatch) -> ApiResult<DownloadConfigDto> {
+        let updated = {
             let db = self.db.lock().unwrap();
-            if let Some(v) = patch.uc_connections {
-                set_setting(
-                    &db,
-                    "uc_connections",
-                    &clamp_number(v, 1, 1000)?.to_string(),
-                );
-            }
-            if let Some(v) = patch.http_connections {
-                set_setting(
-                    &db,
-                    "http_connections",
-                    &clamp_number(v, 0, 1000)?.to_string(),
-                );
-            }
-            if let Some(v) = patch.max_running {
-                set_setting(&db, "max_running", &clamp_number(v, 1, 10)?.to_string());
-            }
-        }
+            settings::save_download_config(&db, &patch)?
+        };
         let _ = self.apply_config_to_gopeed().await;
-        Ok(self.get_config())
+        Ok(updated)
     }
 
     async fn apply_config_to_gopeed(&self) -> Result<(), String> {
@@ -366,17 +324,14 @@ impl TaskService {
         let mut metadata = json!({});
         let mut temporary_torrent: Option<PathBuf> = None;
 
+        let paths = Paths::new(&self.data_dir);
         if params.source == "uc" {
             metadata = json!({ "uc": params.uc.clone().unwrap_or_else(|| json!({})) });
         } else if matches!(params.source.as_str(), "quark" | "baidu" | "xunlei") {
             metadata = json!({ "cloud": params.cloud.clone().ok_or_else(|| ApiError::bad_request("缺少网盘任务信息"))? });
         } else if params.source == "torrent" {
             if let Some(name) = params.torrent_name.as_deref() {
-                let candidate = self
-                    .data_dir
-                    .join("tmp")
-                    .join("torrents")
-                    .join(basename_of(name));
+                let candidate = paths.tmp_torrents_dir.join(basename_of(name));
                 if !candidate
                     .to_string_lossy()
                     .to_lowercase()
@@ -421,17 +376,21 @@ impl TaskService {
                 .ok()
                 .and_then(|url| url.to_file_path().ok())
                 .ok_or_else(|| ApiError::bad_request("无效的 torrent 文件路径"))?;
-            if !source.to_string_lossy().to_lowercase().ends_with(".torrent") {
+            if !source
+                .to_string_lossy()
+                .to_lowercase()
+                .ends_with(".torrent")
+            {
                 return Err(ApiError::bad_request("无效的 torrent 文件"));
             }
-            let torrents = self.data_dir.join("torrents");
-            tokio::fs::create_dir_all(&torrents)
+            let torrents = &paths.torrents_dir;
+            tokio::fs::create_dir_all(torrents)
                 .await
                 .map_err(|e| ApiError::from_io(&e))?;
             let saved = if source.parent() == Some(torrents.as_path()) {
                 source.clone()
             } else {
-                let dest = torrents.join(format!("{}-{}.torrent", now_ms(), OsRng.next_u64()));
+                let dest = torrents.join(format!("{}-{}.torrent", now_ms(), random_u64()));
                 tokio::fs::copy(&source, &dest)
                     .await
                     .map_err(|e| ApiError::from_io(&e))?;
@@ -445,7 +404,7 @@ impl TaskService {
             });
         }
 
-        let random = OsRng.next_u64();
+        let random = random_u64();
         let temp_dir = offline.join(format!("task-{}-{}", now_ms(), random));
         std::fs::create_dir_all(&temp_dir).map_err(|e| ApiError::from_io(&e))?;
         let (id, final_dir) = {
@@ -609,7 +568,8 @@ impl TaskService {
         let staging = self.storage.offline_dir().join(format!("task-{id}"));
         // 强制删除只清理该任务的暂存目录，已登记文件由文件管理器删除。
         // 旧版本完成任务的 target_dir 可能是存储根，绝不能交给引擎或递归删除。
-        if force && !norm_path(&staging).eq_ignore_ascii_case(&row.target_dir)
+        if force
+            && !norm_path(&staging).eq_ignore_ascii_case(&row.target_dir)
             && row.status != "done"
         {
             return Err(ApiError::bad_request("任务暂存路径不匹配，拒绝删除文件"));
@@ -623,8 +583,8 @@ impl TaskService {
         if force && staging.exists() {
             let offline = std::fs::canonicalize(self.storage.offline_dir())
                 .map_err(|e| ApiError::from_io(&e))?;
-            let storage = std::fs::canonicalize(self.storage.get())
-                .map_err(|e| ApiError::from_io(&e))?;
+            let storage =
+                std::fs::canonicalize(self.storage.get()).map_err(|e| ApiError::from_io(&e))?;
             let target = std::fs::canonicalize(&staging).map_err(|e| ApiError::from_io(&e))?;
             if offline.parent() != Some(storage.as_path())
                 || offline.file_name() != Some(std::ffi::OsStr::new("offline"))
@@ -647,7 +607,7 @@ impl TaskService {
         let gopeed_tasks = self.gopeed.list_tasks().await.map_err(ApiError::internal)?;
         let by_id: HashMap<String, Value> = gopeed_tasks
             .into_iter()
-            .filter_map(|task| value_string(task.get("id")).map(|id| (id, task)))
+            .filter_map(|task| json_value_string(task.get("id")).map(|id| (id, task)))
             .collect();
         let local_rows = {
             let db = self.db.lock().unwrap();
@@ -675,10 +635,8 @@ impl TaskService {
                         );
                         continue;
                     }
-                    Some("retry") => {
-                        if self.refresh_uc_url(&row, meta.clone()).await {
-                            continue;
-                        }
+                    Some("retry") if self.refresh_uc_url(&row, meta.clone()).await => {
+                        continue;
                     }
                     _ => {}
                 }
@@ -694,11 +652,11 @@ impl TaskService {
                     continue;
                 }
             }
-            let total = value_u64(g.get("size"))
+            let total = json_u64(g.get("size"))
                 .or_else(|| {
                     g.get("meta")
                         .and_then(|m| m.get("res"))
-                        .and_then(|r| value_u64(r.get("size")))
+                        .and_then(|r| json_u64(r.get("size")))
                 })
                 .unwrap_or(0);
             let mut meta = meta;
@@ -715,7 +673,7 @@ impl TaskService {
                     ],
                 );
             }
-            let downloaded = value_u64(g.get("progress").and_then(|p| p.get("downloaded")))
+            let downloaded = json_u64(g.get("progress").and_then(|p| p.get("downloaded")))
                 .unwrap_or(0)
                 .min(total);
             let progress = if status == "done" {
@@ -807,7 +765,7 @@ impl TaskService {
         }
         let cookie = {
             let db = self.db.lock().unwrap();
-            get_uc_cookie(&db, &self.data_dir)
+            settings::get_uc_cookie(&db, &self.data_dir)
         };
         let probe = uc::probe_download_url(
             &self.client,
@@ -836,17 +794,17 @@ impl TaskService {
         if share_id.is_empty() || fid.is_empty() {
             return false;
         }
-        let retry_count = value_i64(uc_obj.get("retryCount")).unwrap_or(0);
+        let retry_count = json_i64(uc_obj.get("retryCount")).unwrap_or(0);
         if retry_count >= 5 {
             return false;
         }
-        let last_refresh = value_i64(uc_obj.get("lastRefreshAt")).unwrap_or(0);
+        let last_refresh = json_i64(uc_obj.get("lastRefreshAt")).unwrap_or(0);
         if now_ms() - last_refresh < 30_000 {
             return false;
         }
         let cookie = {
             let db = self.db.lock().unwrap();
-            get_uc_cookie(&db, &self.data_dir)
+            settings::get_uc_cookie(&db, &self.data_dir)
         };
         if cookie.is_empty() {
             let db = self.db.lock().unwrap();
@@ -1037,18 +995,8 @@ impl TaskService {
             let mut clean_name = if task_name.is_empty() {
                 format!("任务-{task_id}")
             } else {
-                task_name.to_string()
+                replace_windows_reserved_chars(task_name)
             };
-            clean_name = clean_name
-                .chars()
-                .map(|c| {
-                    if matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
-                        '_'
-                    } else {
-                        c
-                    }
-                })
-                .collect();
             if clean_name.is_empty() {
                 clean_name = format!("任务-{task_id}");
             }
@@ -1080,35 +1028,6 @@ impl TaskService {
         let _ = std::fs::remove_dir_all(&target);
         Ok(())
     }
-}
-
-fn value_string(value: Option<&Value>) -> Option<String> {
-    value.and_then(|v| match v {
-        Value::String(s) => Some(s.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        _ => None,
-    })
-}
-
-fn value_u64(value: Option<&Value>) -> Option<u64> {
-    value.and_then(|v| match v {
-        Value::Number(n) => n.as_u64().or_else(|| n.as_f64().map(|v| v.max(0.0) as u64)),
-        Value::String(s) => s.parse::<u64>().ok(),
-        _ => None,
-    })
-}
-
-fn clamp_number(value: Value, min: i64, max: i64) -> ApiResult<i64> {
-    let n = match value {
-        Value::Number(n) => n.as_f64(),
-        Value::String(s) => s.parse::<f64>().ok(),
-        Value::Bool(v) => Some(if v { 1.0 } else { 0.0 }),
-        Value::Null => Some(0.0),
-        _ => None,
-    }
-    .filter(|v| v.is_finite())
-    .ok_or_else(|| ApiError::internal("参数必须是数字"))?;
-    Ok((n.round() as i64).clamp(min, max))
 }
 
 fn unique_dir(db: &Connection, storage: &Path, name: &str) -> ApiResult<PathBuf> {

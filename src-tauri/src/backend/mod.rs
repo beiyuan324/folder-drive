@@ -11,8 +11,8 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 pub mod access_log;
-pub mod config;
 pub mod cloud;
+pub mod config;
 pub mod crypto;
 pub mod db;
 pub mod error;
@@ -20,6 +20,7 @@ pub mod files;
 pub mod gopeed;
 pub mod models;
 pub mod routes;
+pub mod settings;
 pub mod tasks;
 pub mod uc;
 pub mod update_gate;
@@ -28,9 +29,9 @@ pub mod winutil;
 
 use access_log::AccessLog;
 use config::{default_storage_dir, Paths, Storage};
-use crypto::get_setting;
 use error::{ApiError, ApiResult};
 use gopeed::{GopeedManager, GopeedSpawner};
+use settings::get_storage_dir;
 use tasks::TaskService;
 use util::{direct_client, resolve_path};
 
@@ -104,7 +105,7 @@ pub fn build_state(options: &StartOptions) -> ApiResult<Arc<AppState>> {
     std::fs::create_dir_all(&paths.db_dir).map_err(|e| ApiError::from_io(&e))?;
     let connection = db::open_db(&paths.db_file);
     let default_storage = default_storage_dir(&options.data_dir, options.storage_dir.as_deref());
-    let saved_storage = get_setting(&connection, "storage_dir", "");
+    let saved_storage = get_storage_dir(&connection);
     let initial_storage = if saved_storage.is_empty() {
         default_storage.clone()
     } else {
@@ -116,7 +117,7 @@ pub fn build_state(options: &StartOptions) -> ApiResult<Arc<AppState>> {
         paths.gopeed_dir.clone(),
         storage.get(),
         storage.offline_dir(),
-        options.data_dir.join("tmp"),
+        paths.tmp_dir.clone(),
     ] {
         std::fs::create_dir_all(directory).map_err(|e| ApiError::from_io(&e))?;
     }
@@ -147,7 +148,7 @@ pub fn build_state(options: &StartOptions) -> ApiResult<Arc<AppState>> {
         options.poll_interval,
         update_gate.clone(),
     );
-    let access_log = AccessLog::new(paths.data_dir.join("access.log"));
+    let access_log = AccessLog::new(paths.access_log_file.clone());
     Ok(Arc::new(AppState {
         paths,
         default_storage,
@@ -258,4 +259,3 @@ pub fn resolve_gopeed_path(resource_dir: Option<&Path>) -> PathBuf {
                 .unwrap_or_else(|| PathBuf::from("gopeed-web.exe"))
         })
 }
-

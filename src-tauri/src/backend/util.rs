@@ -1,19 +1,33 @@
 //! 通用工具：
-//! 路径规范化、唯一化、越界防护、MIME 推断、目录扫描、JS encodeURIComponent 等。
+//! 路径规范化、唯一化、越界防护、文件名校验与清洗、JSON 标量提取、随机值、MIME 推断、目录扫描等。
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use percent_encoding::{percent_encode, AsciiSet, NON_ALPHANUMERIC};
+use rand_core::{OsRng, RngCore};
 use serde_json::Value;
 
 use super::error::{ApiError, ApiResult};
+use super::winutil::strip_verbatim;
 
 pub fn direct_client() -> reqwest::Client {
     super::http_client_builder()
         .no_proxy()
         .build()
         .expect("reqwest client")
+}
+
+/// 生成系统密码学随机 u64。
+pub fn random_u64() -> u64 {
+    OsRng.next_u64()
+}
+
+/// 生成指定字节长度的十六进制随机字符串。
+pub fn random_hex(byte_len: usize) -> String {
+    let mut bytes = vec![0u8; byte_len];
+    OsRng.fill_bytes(&mut bytes);
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// 当前时间 ISO 8601（毫秒 + Z），对标 new Date().toISOString()
@@ -35,30 +49,6 @@ fn format_iso(date: time::OffsetDateTime) -> String {
     )
 }
 
-#[cfg(test)]
-mod timestamp_tests {
-    use super::format_iso;
-    use time::OffsetDateTime;
-
-    #[test]
-    fn preserves_utc_milliseconds_at_calendar_boundaries() {
-        for (millis, expected) in [
-            (0i128, "1970-01-01T00:00:00.000Z"),
-            (-1, "1969-12-31T23:59:59.999Z"),
-            (951_827_696_123, "2000-02-29T12:34:56.123Z"),
-            (4_107_542_400_000, "2100-03-01T00:00:00.000Z"),
-            (-2_203_891_200_000, "1900-03-01T00:00:00.000Z"),
-        ] {
-            let date = OffsetDateTime::from_unix_timestamp_nanos(millis * 1_000_000 + 456_789).unwrap();
-            assert_eq!(format_iso(date), expected);
-            assert_eq!(
-                format_iso(date.to_offset(time::UtcOffset::from_hms(8, 0, 0).unwrap())),
-                expected,
-            );
-        }
-    }
-}
-
 /// 当前毫秒时间戳
 pub fn now_ms() -> i64 {
     SystemTime::now()
@@ -67,12 +57,82 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-pub fn value_i64(value: Option<&Value>) -> Option<i64> {
+/// 提取 JSON 对象指定键的文本值（兼容字符串与数字）。
+pub fn json_text(value: &Value, key: &str) -> String {
+    match &value[key] {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// 从任意 JSON 值提取可选字符串（字符串或数字）。
+pub fn json_value_string(value: Option<&Value>) -> Option<String> {
+    value.and_then(|v| match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    })
+}
+
+/// 与旧 JSON 请求字段行为一致的非空字符串转换（Null -> "null"）。
+pub fn json_field_string(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Null => "null".to_string(),
+        _ => value.to_string(),
+    }
+}
+
+pub fn json_i64(value: Option<&Value>) -> Option<i64> {
     value.and_then(|v| match v {
         Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|v| v as i64)),
         Value::String(s) => s.parse::<i64>().ok(),
         _ => None,
     })
+}
+
+pub fn json_u64(value: Option<&Value>) -> Option<u64> {
+    value.and_then(|v| match v {
+        Value::Number(n) => n.as_u64().or_else(|| n.as_f64().map(|v| v.max(0.0) as u64)),
+        Value::String(s) => s.parse::<u64>().ok(),
+        _ => None,
+    })
+}
+
+fn is_windows_reserved_char(c: char) -> bool {
+    matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+}
+
+/// 校验文件/目录名称合法性（1..=255 字符，非 `.`/`..`，不含 Windows 保留字符）。
+pub fn is_valid_filename(name: &str) -> bool {
+    let count = name.chars().count();
+    (1..=255).contains(&count)
+        && !matches!(name, "." | "..")
+        && !name.chars().any(is_windows_reserved_char)
+}
+
+/// 将 Windows 保留字符替换为 `_`（保留已有字符长度与首尾空白，用于离线多文件目录名）。
+pub fn replace_windows_reserved_chars(raw: &str) -> String {
+    raw.chars()
+        .map(|c| if is_windows_reserved_char(c) { '_' } else { c })
+        .collect()
+}
+
+/// 清洗外部来源文件名：取 basename、将控制字符与保留字符转为 `_`、去掉尾随点与空格。
+pub fn sanitize_filename(raw: &str) -> String {
+    basename_of(raw)
+        .chars()
+        .map(|c| {
+            if c.is_control() || is_windows_reserved_char(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .trim_end_matches(['.', ' '])
+        .to_string()
 }
 
 /// 路径统一用正斜杠存储（Windows 下也如此），FS 操作前再还原
@@ -100,17 +160,7 @@ pub fn resolve_path(raw: &str) -> PathBuf {
 /// 解析实际路径，同时去除 Windows verbatim 前缀，保持数据库路径格式一致。
 pub fn canonical_path(path: &Path) -> std::io::Result<PathBuf> {
     let path = std::fs::canonicalize(path)?;
-    #[cfg(windows)]
-    {
-        let text = path.to_string_lossy();
-        if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
-            return Ok(PathBuf::from(format!(r"\\{unc}")));
-        }
-        if let Some(local) = text.strip_prefix(r"\\?\") {
-            return Ok(PathBuf::from(local));
-        }
-    }
-    Ok(path)
+    Ok(strip_verbatim(&path))
 }
 
 /// 判断 target 是否位于 root 内（大小写不敏感，Windows 语义）。
@@ -353,5 +403,66 @@ fn walk_inner(dir: &Path, list: &mut Vec<PathBuf>) {
         } else if p.is_file() {
             list.push(p);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        format_iso, is_valid_filename, json_i64, json_text, json_u64, relative_suffix,
+        replace_windows_reserved_chars, sanitize_filename,
+    };
+    use serde_json::json;
+    use time::OffsetDateTime;
+
+    #[test]
+    fn preserves_utc_milliseconds_at_calendar_boundaries() {
+        for (millis, expected) in [
+            (0i128, "1970-01-01T00:00:00.000Z"),
+            (-1, "1969-12-31T23:59:59.999Z"),
+            (951_827_696_123, "2000-02-29T12:34:56.123Z"),
+            (4_107_542_400_000, "2100-03-01T00:00:00.000Z"),
+            (-2_203_891_200_000, "1900-03-01T00:00:00.000Z"),
+        ] {
+            let date =
+                OffsetDateTime::from_unix_timestamp_nanos(millis * 1_000_000 + 456_789).unwrap();
+            assert_eq!(format_iso(date), expected);
+            assert_eq!(
+                format_iso(date.to_offset(time::UtcOffset::from_hms(8, 0, 0).unwrap())),
+                expected,
+            );
+        }
+    }
+
+    #[test]
+    fn validates_and_sanitizes_filenames() {
+        assert!(is_valid_filename("demo.txt"));
+        assert!(!is_valid_filename(""));
+        assert!(!is_valid_filename("."));
+        assert!(!is_valid_filename(".."));
+        assert!(!is_valid_filename("a/b"));
+        assert!(!is_valid_filename("a:b"));
+        assert!(!is_valid_filename(&"x".repeat(256)));
+        assert_eq!(replace_windows_reserved_chars("a<b>c:d"), "a_b_c_d");
+        assert_eq!(sanitize_filename(r"dir\bad:name?.txt . "), "bad_name_.txt");
+        assert_eq!(sanitize_filename("..."), "");
+    }
+
+    #[test]
+    fn extracts_json_scalars_and_relative_suffix() {
+        let obj = json!({ "s": "abc", "n": 42, "neg": -5 });
+        assert_eq!(json_text(&obj, "s"), "abc");
+        assert_eq!(json_text(&obj, "n"), "42");
+        assert_eq!(json_i64(Some(&obj["n"])), Some(42));
+        assert_eq!(json_u64(Some(&obj["neg"])), Some(0));
+        assert_eq!(
+            relative_suffix(r"C:\Root", "c:/root/sub/a.txt"),
+            Some("sub/a.txt".to_string())
+        );
+        assert_eq!(
+            relative_suffix(r"C:\Root", r"c:\root\sub\a.txt"),
+            Some(r"sub\a.txt".to_string())
+        );
+        assert_eq!(relative_suffix(r"C:\Root", r"C:\Root2\a.txt"), None);
     }
 }

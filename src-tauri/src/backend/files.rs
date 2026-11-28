@@ -10,11 +10,12 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use super::error::{ApiError, ApiResult};
 use super::models::{FileDto, ParentRef, TreeNode};
+use super::settings;
 use super::util::{
-    assert_inside, basename_of, mime_of, move_path, norm_path, now_iso, relative_suffix, scan_dir,
-    unique_path, walk_files,
+    assert_inside, basename_of, is_valid_filename, mime_of, move_path, norm_path, now_iso,
+    relative_suffix, scan_dir, unique_path, walk_files,
 };
-use super::winutil::CREATE_NO_WINDOW;
+use super::winutil::{is_symlink_or_reparse, move_to_recycle_bin};
 
 #[derive(Debug, Clone)]
 pub struct FileRow {
@@ -123,7 +124,11 @@ pub fn resolve_dir_path(db: &Connection, storage: &Path, parent: &ParentRef) -> 
 }
 
 /// 列目录：扫描磁盘并同步缓存。
-pub fn list_dir(db: &Mutex<Connection>, storage: &Path, parent: &ParentRef) -> ApiResult<Vec<FileDto>> {
+pub fn list_dir(
+    db: &Mutex<Connection>,
+    storage: &Path,
+    parent: &ParentRef,
+) -> ApiResult<Vec<FileDto>> {
     let dir_path = {
         let conn = db.lock().unwrap();
         resolve_dir_path(&conn, storage, parent)?
@@ -252,7 +257,9 @@ pub fn move_storage_dir(
     }
 
     if std::fs::read_dir(to).map_err(io_error)?.next().is_some() {
-        return Err(ApiError::bad_request("迁移目标必须为空目录，以免覆盖现有文件"));
+        return Err(ApiError::bad_request(
+            "迁移目标必须为空目录，以免覆盖现有文件",
+        ));
     }
     let mut directories = vec![PathBuf::new()];
     let mut sources = Vec::new();
@@ -262,13 +269,7 @@ pub fn move_storage_dir(
         for entry in std::fs::read_dir(from.join(&relative)).map_err(io_error)? {
             let entry = entry.map_err(io_error)?;
             let metadata = std::fs::symlink_metadata(entry.path()).map_err(io_error)?;
-            let mut linked = metadata.file_type().is_symlink();
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::MetadataExt;
-                linked |= metadata.file_attributes() & 0x400 != 0;
-            }
-            if linked {
+            if is_symlink_or_reparse(&metadata) {
                 return Err(ApiError::bad_request(format!(
                     "存储目录包含链接或重解析点，请先移出后迁移: {}",
                     entry.path().display()
@@ -278,12 +279,18 @@ pub fn move_storage_dir(
             let dest = to.join(&child);
             if metadata.is_dir() {
                 if dest.exists() && !dest.is_dir() {
-                    return Err(ApiError::bad_request(format!("目标路径冲突: {}", dest.display())));
+                    return Err(ApiError::bad_request(format!(
+                        "目标路径冲突: {}",
+                        dest.display()
+                    )));
                 }
                 directories.push(child);
             } else {
                 if dest.exists() {
-                    return Err(ApiError::bad_request(format!("目标文件已存在: {}", dest.display())));
+                    return Err(ApiError::bad_request(format!(
+                        "目标文件已存在: {}",
+                        dest.display()
+                    )));
                 }
                 sources.push(child);
             }
@@ -317,10 +324,14 @@ pub fn move_storage_dir(
             let bytes = std::io::copy(&mut input, &mut output).map_err(io_error)?;
             output.sync_all().map_err(io_error)?;
             let after = input.metadata().map_err(io_error)?;
-            if bytes != before.len() || after.len() != before.len()
+            if bytes != before.len()
+                || after.len() != before.len()
                 || after.modified().map_err(io_error)? != modified
             {
-                return Err(ApiError::bad_request(format!("文件在迁移期间发生变化: {}", source.display())));
+                return Err(ApiError::bad_request(format!(
+                    "文件在迁移期间发生变化: {}",
+                    source.display()
+                )));
             }
             snapshots.push((source, before.len(), modified));
         }
@@ -328,38 +339,54 @@ pub fn move_storage_dir(
         let mut conn = db.lock().unwrap();
         let tx = conn.transaction().map_err(ApiError::from_db)?;
         let rows = {
-            let mut stmt = tx.prepare("SELECT id, path FROM files").map_err(ApiError::from_db)?;
-            let rows = stmt.query_map([], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-            }).map_err(ApiError::from_db)?;
-            rows.collect::<Result<Vec<_>, _>>().map_err(ApiError::from_db)?
+            let mut stmt = tx
+                .prepare("SELECT id, path FROM files")
+                .map_err(ApiError::from_db)?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(ApiError::from_db)?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(ApiError::from_db)?
         };
         for (id, path) in rows {
             if let Some(relative) = relative_suffix(&old_root, &path) {
                 tx.execute(
                     "UPDATE files SET path = ?1 WHERE id = ?2",
                     params![norm_path(&to.join(relative)), id],
-                ).map_err(ApiError::from_db)?;
+                )
+                .map_err(ApiError::from_db)?;
             }
         }
         let task_paths = {
-            let mut stmt = tx.prepare("SELECT id, target_dir, source_url FROM tasks")
+            let mut stmt = tx
+                .prepare("SELECT id, target_dir, source_url FROM tasks")
                 .map_err(ApiError::from_db)?;
-            let rows = stmt.query_map([], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
-            }).map_err(ApiError::from_db)?;
-            rows.collect::<Result<Vec<_>, _>>().map_err(ApiError::from_db)?
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })
+                .map_err(ApiError::from_db)?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(ApiError::from_db)?
         };
         for (id, path, source_url) in task_paths {
             if let Some(relative) = relative_suffix(&old_root, &path) {
                 tx.execute(
                     "UPDATE tasks SET target_dir = ?1 WHERE id = ?2",
                     params![norm_path(&to.join(relative)), id],
-                ).map_err(ApiError::from_db)?;
+                )
+                .map_err(ApiError::from_db)?;
             }
             if source_url.starts_with("file:") {
                 let source = url::Url::parse(&source_url)
-                    .ok().and_then(|url| url.to_file_path().ok())
+                    .ok()
+                    .and_then(|url| url.to_file_path().ok())
                     .ok_or_else(|| ApiError::bad_request("任务中的本地种子路径不合法"))?;
                 if let Some(relative) = relative_suffix(&old_root, &norm_path(&source)) {
                     let next = url::Url::from_file_path(to.join(relative))
@@ -367,15 +394,12 @@ pub fn move_storage_dir(
                     tx.execute(
                         "UPDATE tasks SET source_url = ?1 WHERE id = ?2",
                         params![next.as_str(), id],
-                    ).map_err(ApiError::from_db)?;
+                    )
+                    .map_err(ApiError::from_db)?;
                 }
             }
         }
-        tx.execute(
-            "INSERT INTO settings (key, value, updated_at) VALUES ('storage_dir', ?1, ?2)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-            params![setting, now_iso()],
-        ).map_err(ApiError::from_db)?;
+        settings::set_storage_dir_in_tx(&tx, setting)?;
         tx.commit().map_err(ApiError::from_db)?;
         storage.set(to.to_path_buf());
         Ok(())
@@ -394,7 +418,9 @@ pub fn move_storage_dir(
             }
         }
         if remaining > 0 {
-            err.message.push_str(&format!("；原目录保持不变，目标目录有 {remaining} 项副本未清理"));
+            err.message.push_str(&format!(
+                "；原目录保持不变，目标目录有 {remaining} 项副本未清理"
+            ));
         }
         return Err(err);
     }
@@ -415,24 +441,6 @@ pub fn move_storage_dir(
     Ok((sources.len() as i64, remaining))
 }
 
-fn valid_name(name: &str) -> bool {
-    let count = name.chars().count();
-    count >= 1
-        && count <= 255
-        && !matches!(name, "." | "..")
-        && !name
-            .chars()
-            .any(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
-}
-
-fn parent_id(parent: &ParentRef) -> ApiResult<Option<i64>> {
-    match parent {
-        ParentRef::Root => Ok(None),
-        ParentRef::Id(id) => Ok(Some(*id)),
-        ParentRef::Invalid => Err(ApiError::not_found("目录不存在")),
-    }
-}
-
 pub fn mkdir(
     db: &Connection,
     storage: &Path,
@@ -440,12 +448,12 @@ pub fn mkdir(
     parent: &ParentRef,
 ) -> ApiResult<FileDto> {
     let parent_path = resolve_dir_path(db, storage, parent)?;
-    if !valid_name(name) {
+    if !is_valid_filename(name) {
         return Err(ApiError::bad_request("目录名不合法"));
     }
     let dir_path = unique_path(&parent_path.join(name));
     std::fs::create_dir(&dir_path).map_err(io_error)?;
-    let pid = parent_id(parent)?;
+    let pid = parent.as_option()?;
     let ts = now_iso();
     let path = norm_path(&dir_path);
     let actual_name = dir_path
@@ -497,7 +505,7 @@ pub fn rename(db: &Connection, storage: &Path, id: i64, patch: RenamePatch) -> A
         target_dir = resolve_dir_path(db, storage, &parent_ref)?;
     }
     let name = patch.name.unwrap_or_else(|| row.name.clone());
-    if !valid_name(&name) {
+    if !is_valid_filename(&name) {
         return Err(ApiError::bad_request("名称不合法"));
     }
     let requested_path = target_dir.join(&name);
@@ -565,34 +573,6 @@ fn busy_io(err: &std::io::Error) -> bool {
     ) || matches!(err.raw_os_error(), Some(16 | 32 | 33))
 }
 
-async fn move_to_recycle_bin(target: &Path) -> std::io::Result<()> {
-    let escaped = target
-        .to_string_lossy()
-        .replace('\\', "\\\\")
-        .replace('\'', "''");
-    let script = format!(
-        "Add-Type -AssemblyName Microsoft.VisualBasic; $p = '{}'; if (Test-Path -LiteralPath $p) {{ $item = Get-Item -LiteralPath $p; if ($item.PSIsContainer) {{ [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin') }} else {{ [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin') }} }}",
-        escaped
-    );
-    let mut command = tokio::process::Command::new("powershell.exe");
-    command.args(["-NoProfile", "-STA", "-Command", &script]);
-    #[cfg(windows)]
-    {
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    let output = tokio::time::timeout(Duration::from_secs(60), command.output())
-        .await
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "回收站操作超时"))??;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Other,
-            String::from_utf8_lossy(&output.stderr).trim().to_string(),
-        ))
-    }
-}
-
 fn remove_permanently(path: &Path) -> std::io::Result<()> {
     if !path.exists() {
         return Ok(());
@@ -651,7 +631,7 @@ pub fn register_upload(
     assert_inside(storage, &dest)?;
     move_path(tmp_path, &dest).map_err(io_error)?;
     let stat = std::fs::metadata(&dest).map_err(io_error)?;
-    let pid = parent_id(parent)?;
+    let pid = parent.as_option()?;
     let ts = now_iso();
     db.execute(
         "INSERT INTO files (name, parent_id, is_dir, path, size, mime, created_at, updated_at)
@@ -806,4 +786,3 @@ pub fn upsert_file_row(
 pub fn collect_download_files(target_dir: &Path) -> Vec<PathBuf> {
     walk_files(target_dir)
 }
-

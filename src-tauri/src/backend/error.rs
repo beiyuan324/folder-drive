@@ -1,5 +1,6 @@
 //! HTTP 层统一错误：
 //! - ENOENT → 404；EBUSY/EPERM/EINVAL/EACCES → 400；LIMIT_FILE_SIZE → 413；其余 → 500。
+//!
 //! 响应体：{"error": "..."}（可选 "kind" 供前端区分 UC Cookie 失效等场景）。
 
 use axum::http::StatusCode;

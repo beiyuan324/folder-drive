@@ -11,7 +11,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::broadcast;
 
-use super::util::{direct_client, encode_uri_component};
+use super::util::{direct_client, encode_uri_component, random_hex};
 use super::winutil::{terminate_pid, CREATE_NO_WINDOW};
 
 const HOST: &str = "127.0.0.1";
@@ -122,10 +122,7 @@ impl GopeedManager {
         pid_sink: Option<Arc<Mutex<Option<u32>>>>,
     ) -> Arc<Self> {
         let (events, _) = broadcast::channel(32);
-        let mut bytes = [0u8; 16];
-        use rand_core::{OsRng, RngCore};
-        OsRng.fill_bytes(&mut bytes);
-        let token = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let token = random_hex(16);
         Arc::new(GopeedManager {
             exe_path,
             storage_dir,
@@ -516,4 +513,3 @@ fn free_port() -> std::io::Result<u16> {
     let listener = std::net::TcpListener::bind((HOST, 0))?;
     Ok(listener.local_addr()?.port())
 }
-

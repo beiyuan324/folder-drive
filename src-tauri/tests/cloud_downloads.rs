@@ -4,10 +4,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use folder_drive_lib::backend::{self, cloud, crypto, routes, settings, AppState, StartOptions};
 use rand_core::{OsRng, RngCore};
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
-use folder_drive_lib::backend::{self, cloud, crypto, routes, AppState, StartOptions};
 
 struct DenyExternalDns;
 impl reqwest::dns::Resolve for DenyExternalDns {
@@ -18,8 +18,9 @@ impl reqwest::dns::Resolve for DenyExternalDns {
 }
 
 fn official_client() -> Client {
-    let cert = std::fs::read(std::env::var("FOLDER_DRIVE_TEST_CA").expect("请运行 npm run test:cloud"))
-        .unwrap();
+    let cert =
+        std::fs::read(std::env::var("FOLDER_DRIVE_TEST_CA").expect("请运行 npm run test:cloud"))
+            .unwrap();
     let addr: SocketAddr = format!(
         "127.0.0.1:{}",
         std::env::var("FOLDER_DRIVE_TEST_HTTPS_PORT").unwrap()
@@ -368,11 +369,7 @@ impl TestApp {
 
     async fn wait_done(&self, id: i64) -> Value {
         for _ in 0..150 {
-            self.state
-                .tasks
-                .sync_from_gopeed()
-                .await
-                .unwrap();
+            self.state.tasks.sync_from_gopeed().await.unwrap();
             let task = self.state.tasks.get(id).unwrap().unwrap();
             if task.status == "done" {
                 return json!(task);
@@ -400,7 +397,7 @@ async fn local_api_encrypts_credentials_and_blocks_external_origins() {
     assert_eq!(body, json!({"configured":true}));
     {
         let db = app.state.db.lock().unwrap();
-        let stored = crypto::get_setting(&db, "cloud_quark", "");
+        let stored = settings::get(&db, "cloud_quark", "");
         assert!(stored.starts_with("v1:"));
         assert!(!stored.contains("test-secret"));
         assert!(crypto::decrypt_secret(&app.state.paths.data_dir, &stored).contains("test-secret"));

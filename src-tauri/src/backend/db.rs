@@ -1,7 +1,16 @@
-//! SQLite 打开与建表。
-//! 文件系统为事实源，files 表只存派生缓存；tasks 表为任务记录。
+//! SQLite 打开、锁获取与建表。
+//! 文件系统为事实源，files 表只存派生缓存；tasks 表为任务记录；settings 表为应用设置。
+
+use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::Connection;
+
+use super::error::{ApiError, ApiResult};
+
+/// 统一获取数据库连接锁，避免业务代码中散落 `.lock().unwrap()`。
+pub fn lock_db(db: &Mutex<Connection>) -> ApiResult<MutexGuard<'_, Connection>> {
+    db.lock().map_err(|_| ApiError::internal("数据库繁忙"))
+}
 
 pub fn open_db(file: &std::path::Path) -> Connection {
     if let Some(parent) = file.parent() {
@@ -67,4 +76,3 @@ pub fn open_db(file: &std::path::Path) -> Connection {
     }
     db
 }
-
