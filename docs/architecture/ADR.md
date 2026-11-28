@@ -2,6 +2,8 @@
 
 ---
 
+> 状态：ADR-001 ~ ADR-007 已在 `refactor/arch-governance` 分支全面落地，并由 `scripts/arch-check.mjs` 与 CI 工作流持续守护。
+
 ## ADR-001：前端 tsconfig 与 Node 构建脚本隔离（零新增依赖）
 
 - **背景**：在隔离 worktree 执行干净 `npm ci` 后，`npm run check`（`vue-tsc --noEmit`）因 `vite.config.ts` 使用 `node:path` 与 `__dirname` 而报错。原因是 `package-lock.json` 中 `@types/node` 仅为 `vite` 的可选 `peerDependency`，干净安装不会包含它。

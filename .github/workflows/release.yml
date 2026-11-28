@@ -71,11 +71,19 @@ jobs:
       - name: 前端类型检查
         run: npm run check
 
-      - name: 开发进程管理测试
+      - name: 架构规范守护检查
+        run: npm run check:arch
+
+      - name: 前端与工具链单元测试
         run: npm test
 
-      - name: 时间与凭据兼容性测试
-        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --test dependency_replacements
+      - name: Rust 格式与静态检查
+        run: |
+          cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+          cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+
+      - name: Rust 单元与接口契约测试
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --test dependency_replacements --test http_api
 
       - name: 官方网盘下载集成测试
         run: npm run test:cloud

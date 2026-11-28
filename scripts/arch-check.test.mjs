@@ -1,0 +1,127 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { runArchChecks } from './arch-check.mjs';
+
+const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
+
+async function createFixtureRepo(files = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'folder-drive-arch-'));
+  const baseFiles = {
+    'package.json': JSON.stringify({ name: 'folder-drive', version: '2.3.3' }),
+    'src-tauri/tauri.conf.json': JSON.stringify({ version: '2.3.3' }),
+    'src-tauri/Cargo.toml': '[package]\nname = "folder-drive"\nversion = "2.3.3"\n',
+    'src/types/index.ts': 'export interface Item { id: number }\n',
+    'src/constants/index.ts': "export const KEY = 'ucd2-theme';\n",
+    ...files,
+  };
+  for (const [rel, content] of Object.entries(baseFiles)) {
+    const abs = join(dir, rel);
+    await mkdir(dirname(abs), { recursive: true });
+    await writeFile(abs, content, 'utf8');
+  }
+  return dir;
+}
+
+test('当前仓库通过全部架构守护检查且 0 违例', () => {
+  const result = runArchChecks(repoRoot);
+  assert.deepEqual(result.violations, []);
+  assert.equal(result.ok, true);
+  assert.ok(result.stats.tsFiles > 0);
+  assert.ok(result.stats.rustFiles > 0);
+});
+
+test('检出视图层直接导入 @tauri-apps/api', async () => {
+  const dir = await createFixtureRepo({
+    'src/views/BadView.vue': `<script setup lang="ts">\nimport { invoke } from '@tauri-apps/api/core';\nvoid invoke;\n</script>\n<template><div /></template>\n`,
+  });
+  try {
+    const result = runArchChecks(dir);
+    assert.equal(result.ok, false);
+    assert.ok(result.violations.some((v) => v.includes('[frontend-desktop-boundary]')));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('检出 utils 反向导入 stores 跨层依赖', async () => {
+  const dir = await createFixtureRepo({
+    'src/stores/app.ts': 'export const appStore = {};\n',
+    'src/utils/bad.ts': "import { appStore } from '@/stores/app';\nexport { appStore };\n",
+  });
+  try {
+    const result = runArchChecks(dir);
+    assert.equal(result.ok, false);
+    assert.ok(result.violations.some((v) => v.includes('[frontend-layering]')));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('检出前端同层模块循环依赖', async () => {
+  const dir = await createFixtureRepo({
+    'src/utils/a.ts': "import { b } from './b';\nexport const a = () => b();\n",
+    'src/utils/b.ts': "import { a } from './a';\nexport const b = () => a();\n",
+  });
+  try {
+    const result = runArchChecks(dir);
+    assert.equal(result.ok, false);
+    assert.ok(result.violations.some((v) => v.includes('[frontend-cycle]')));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('检出 types 运行时声明、硬编码 ucd2-* 及 api 禁止导出', async () => {
+  const dir = await createFixtureRepo({
+    'src/types/index.ts': "export const badRuntime = { a: 1 };\nexport interface Ok { id: number }\n",
+    'src/views/Hardcoded.vue': `<script setup lang="ts">\nconst k = localStorage.getItem('ucd2-theme');\nvoid k;\n</script>\n`,
+    'src/api/index.ts': 'export function formatSize(n: number) { return String(n); }\n',
+  });
+  try {
+    const result = runArchChecks(dir);
+    assert.equal(result.ok, false);
+    assert.ok(result.violations.some((v) => v.includes('[frontend-pure-types]')));
+    assert.ok(result.violations.some((v) => v.includes('[frontend-storage-keys]')));
+    assert.ok(result.violations.some((v) => v.includes('[frontend-api-boundary]')));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('检出 Rust 跨层 SQL 表访问与底层原语越界', async () => {
+  const dir = await createFixtureRepo({
+    'src-tauri/src/backend/routes/bad.rs': 'fn f() { let _ = "SELECT * FROM tasks"; }\n',
+    'src-tauri/src/backend/bad.rs': `
+      use aes_gcm::Aes256Gcm;
+      fn mk() { let _ = reqwest::Client::new(); }
+      fn kill() { unsafe { TerminateProcess(0 as _, 1); } }
+    `,
+  });
+  try {
+    const result = runArchChecks(dir);
+    assert.equal(result.ok, false);
+    assert.ok(result.violations.some((v) => v.includes('[rust-table-ownership]') && v.includes('tasks')));
+    assert.ok(result.violations.some((v) => v.includes('[rust-primitive-boundary]') && v.includes('aes_gcm')));
+    assert.ok(result.violations.some((v) => v.includes('[rust-primitive-boundary]') && v.includes('reqwest::Client')));
+    assert.ok(result.violations.some((v) => v.includes('[rust-primitive-boundary]') && v.includes('winutil.rs')));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('检出 package.json 与 tauri.conf.json 版本号不一致', async () => {
+  const dir = await createFixtureRepo({
+    'src-tauri/tauri.conf.json': JSON.stringify({ version: '2.3.4' }),
+  });
+  try {
+    const result = runArchChecks(dir);
+    assert.equal(result.ok, false);
+    assert.ok(result.violations.some((v) => v.includes('[version-sync]')));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

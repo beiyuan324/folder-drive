@@ -40,4 +40,35 @@
 - [x] **Batch 5**：HTTP 路由薄层拆分（`backend/routes/*`）+ `tests/http_api.rs`（16 个 lib 测试 + 1 个替换测试 + 3 个 `http_api` 测试 + 12 个 cloud 测试全部通过）
 - [x] **Batch 6**：前端核心层归一与领域逻辑抽取（`types` / `constants` / `utils` / `services/desktop` / `api` / `domain` / `composables` + `frontend-domain.test.mjs`；`vue-tsc` 通过、`npm test` 8/8 通过、`vite build` 4256 模块构建成功）
 - [x] **Batch 7**：前端设计系统归一与巨型视图拆分（`styles/tokens.ts` + `components/files/*` + `components/downloads/*` + 补全上传/操作错误反馈；`vue-tsc` 通过、`npm test` 8/8 通过、`vite build` 4277 模块构建成功）
-- [ ] **Batch 8**：自动化架构守护（`scripts/arch-check.mjs` + 自测）+ CI 接入 + 全量终审
+- [x] **Batch 8**：自动化架构守护（`scripts/arch-check.mjs` + 7 项测试）、CI 接入（`.github/workflows/release.yml`）、文档终审与全量终验通过
+
+---
+
+## 终版收敛对比与验证结果（Batch 8 实测）
+
+### 核心模块重构前后对比
+
+| 维度 | 基线状态 (`56fcf49`) | 治理后终版状态 |
+| --- | --- | --- |
+| HTTP 路由入口 | `backend/routes.rs`（1,327 行单体） | `backend/routes/{mod(233),system(80),files(457),tasks(120),shares(135)}.rs`（单文件 <= 457 行） |
+| 任务管理域 | `backend/tasks.rs`（1,132 行，跨写 `files` 表） | `backend/tasks/{mod(479),store(384),sync(392)}.rs`（唯一拥有 `tasks` 表） |
+| 文件管理域 | `backend/files.rs`（809 行，`rename` 无事务） | `backend/files/{mod(739),storage(357)}.rs`（唯一拥有 `files` 表，事务化重命名与迁移） |
+| 网盘下载域 | `cloud.rs` (747L) 与 `uc.rs` (634L) 平行并存、反向依赖 | `cloud/{mod(598),uc(487),xunlei(258),baidu(223),quark(149),cookies(139),http(97)}.rs` |
+| 加密与设置持久化 | `crypto.rs` (145L) 混入 DB 读写；设置与凭据分散在 3 处 | `crypto.rs` (91L 纯原语) + `settings.rs` (295L 唯一拥有 `settings` 表) |
+| 文件管理视图 | `views/FileManager.vue`（1,136 行，3 处上传重复） | `FileManager.vue`（612 行）+ `components/files/*`（5 个高内聚组件）+ `domain/files.ts` (152L) |
+| 离线下载视图 | `views/Downloads.vue`（772 行） | `Downloads.vue`（305 行）+ `components/downloads/*`（2 个高内聚组件）+ `domain/tasks.ts` (118L) |
+| 历史与解析视图 | `HistoryView.vue` (351L) / `ParseView.vue` (521L) | `HistoryView.vue` (264L) / `ParseView.vue` (489L) + `useClipboard.ts` + `domain/shares.ts` |
+| API 与桌面适配 | `api/index.ts` (226L) 混入 Tauri invoke / UI 格式化 | `api/client.ts` (106L) + `api/index.ts` (160L) + `services/desktop.ts` (60L) + `utils/format.ts` (34L) |
+
+### 最终全量验证实测清单
+
+| 验证项 | 命令 | 实测结果 |
+| --- | --- | --- |
+| 前端类型检查 | `npm run check` | 通过（exit 0，干净 `npm ci` 环境无 `@types/node` 报错） |
+| 自动化架构守护 | `npm run check:arch` | 通过（检查 40 个前端文件与 32 个 Rust 文件，0 项违例） |
+| 前端与工具链测试 | `npm test` | 15/15 全部通过（`arch-check` 7 + `dev` 5 + `frontend-domain` 3，2.05s） |
+| 前端生产构建 | `npm run build` | 通过（4,277 模块编译完成，3.98s） |
+| Rust 代码格式检查 | `cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check` | 通过（exit 0） |
+| Rust 静态检查 | `cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings` | 通过（exit 0，基线 4 处 error 已全清零） |
+| Rust 单元与 HTTP 契约测试 | `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --test dependency_replacements --test http_api` | 通过（16 lib + 1 dependency_replacements + 3 http_api，共 20 项全过） |
+| 官方网盘与 Gopeed 集成测试 | `npm run test:cloud` | 12/12 全部通过（真实 `gopeed-web.exe`，13 次文件请求，10.00s） |

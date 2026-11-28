@@ -1,6 +1,6 @@
-# folder-drive 架构测绘与治理基线
+# folder-drive 架构测绘与治理终版记录
 
-> 基线快照：`refactor/arch-governance` (`56fcf49`)  
+> 治理分支：`refactor/arch-governance`（基线快照 `56fcf49` -> Batch 0~8 全部收敛落盘）  
 > 适用范围：Tauri v2 + Vue 3 / TypeScript / Naive UI + Rust / axum + SQLite + Gopeed (`gopeed-web.exe`)
 
 ---

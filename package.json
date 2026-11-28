@@ -9,6 +9,7 @@
     "dev:web": "vite",
     "build": "vite build",
     "check": "vue-tsc --noEmit",
+    "check:arch": "node scripts/arch-check.mjs",
     "test": "node --test scripts/*.test.mjs",
     "test:cloud": "node scripts/test-cloud.mjs",
     "build:app": "npm run build",

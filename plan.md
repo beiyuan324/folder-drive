@@ -17,16 +17,17 @@ folder-drive.exe
 
 ## Rust 模块
 
-- `backend/config.rs`：数据目录、默认/运行时存储目录和路径句柄
-- `backend/db.rs`：SQLite WAL、外键、旧表 metadata 迁移
-- `backend/crypto.rs`：兼容旧格式的 AES-256-GCM Cookie 存储
-- `backend/files.rs`：文件树、上传、Range/HEAD 下载、搜索、移动、重命名、回收站删除
+- `backend/config.rs`：数据目录（`Paths` 统一内部路径）、默认/运行时存储目录句柄
+- `backend/winutil.rs`：Windows 进程管理（`CREATE_NO_WINDOW` / `terminate_pid`）、路径前缀清洗、重解析点检测、回收站删除与资源管理器定位
+- `backend/db.rs`：SQLite WAL、外键、表结构初始化、旧表 `metadata` 迁移与锁辅助
+- `backend/crypto.rs`：纯 AES-256-GCM 密钥与加解密原语（`v1:{iv}:{tag}:{data}`）
+- `backend/settings.rs`：唯一拥有 `settings` 表，负责设置项、下载配置与四平台加密凭据持久化
+- `backend/files/{mod,storage}.rs`：唯一拥有 `files` 表，负责文件树 CRUD、事务化重命名/移动、上传、Range/HEAD 下载、完成文件登记及存储目录迁移
 - `backend/gopeed.rs`：gopeed 子进程、随机端口/token、REST 客户端、健康检查和自动重启
-- `backend/tasks.rs`：任务生命周期、轮询同步、进度/速度计算、UC 直链刷新和完成登记
-- `backend/uc.rs`：UC 分享解析、目录分页、递归文件查找、直链和预检
-- `backend/cloud.rs`：夸克、百度、迅雷官方分享会话、目录列表、直链及凭据处理
+- `backend/tasks/{mod,store,sync}.rs`：唯一拥有 `tasks` 表，负责任务调度创建、生命周期、轮询同步、进度/速度计算和直链刷新
+- `backend/cloud/{mod,cookies,http,quark,baidu,xunlei,uc}.rs`：四平台官方网盘统一解析、目录列表、直链取链与下载编排
 - `updater.rs`、`backend/update_gate.rs`：签名更新和安装写入互斥
-- `backend/routes.rs`：现有 `/api/*` HTTP 接口、CORS、multipart 和错误映射
+- `backend/routes/{mod,system,files,tasks,shares}.rs`：薄 `/api/*` HTTP 适配层、CORS、multipart 清理和错误映射
 - `backend/access_log.rs`：批量写入访问日志
 
 ## API 兼容要求
