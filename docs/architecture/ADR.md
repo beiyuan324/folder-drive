@@ -1,0 +1,57 @@
+# 架构决策记录（ADR）
+
+---
+
+## ADR-001：前端 tsconfig 与 Node 构建脚本隔离（零新增依赖）
+
+- **背景**：在隔离 worktree 执行干净 `npm ci` 后，`npm run check`（`vue-tsc --noEmit`）因 `vite.config.ts` 使用 `node:path` 与 `__dirname` 而报错。原因是 `package-lock.json` 中 `@types/node` 仅为 `vite` 的可选 `peerDependency`，干净安装不会包含它。
+- **决策**：将 `vite.config.ts` 移出浏览器前端 `tsconfig.json` 的 `include` 范围（保留 `src/**/*.ts`, `src/**/*.d.ts`, `src/**/*.vue`），不新增 `@types/node` 依赖。
+- **后果**：干净 `npm ci` 环境下的 `vue-tsc` 检查不再受宿主可选 peerDependency 影响。
+
+## ADR-002：统一数据路径真源与 Windows OS 原语
+
+- **背景**：`data_dir` 内部子路径（`tmp/`、`torrents/`、`access.log`、`.secret`、`server.port`）分散在 `lib.rs`、`backend/mod.rs`、`crypto.rs`、`routes.rs`、`tasks.rs` 中各自 `.join(...)`；`TerminateProcess`、`CREATE_NO_WINDOW`、`strip_verbatim` 在 `lib.rs`、`util.rs`、`winutil.rs` 多处重复。
+- **决策**：`backend/config.rs::Paths` 作为 `data_dir` 内部路径的唯一权威源；`backend/winutil.rs` 收口全部 Windows 进程、路径前缀清洗、重解析点检测、回收站和资源管理器定位原语。
+- **后果**：新增或调整本地数据子目录只需修改 `Paths` 一处；Windows FFI 仅保留在 `winutil.rs`。
+
+## ADR-003：分离纯加密原语与设置/凭据持久化
+
+- **背景**：`backend/crypto.rs` 同时负责 AES-256-GCM 加解密和 SQLite `settings` 表 / `uc_cookie` 读写，而另外三家网盘凭据写在 `routes.rs`，下载配置读写写在 `tasks.rs`。
+- **决策**：`crypto.rs` 回归纯加密原语模块（不依赖 `rusqlite`）；新建 `backend/settings.rs` 作为 `settings` 表、下载配置与四平台加密凭据的唯一权威模块。
+- **后果**：`crypto.rs` 无数据库耦合；所有设置项键名和加解密访问路径收口。
+
+## ADR-004：统一官方网盘四平台模块边界
+
+- **背景**：`uc.rs`（634 行）与 `cloud.rs`（747 行）平行存在，且 `cloud.rs` 反向调用 `uc::merge_cookies`；同时 `routes.rs` 承载了约 300 行的云盘下载创建与历史重下编排。
+- **决策**：建立 `backend/cloud/` 模块树（`mod.rs`, `cookies.rs`, `http.rs`, `quark.rs`, `baidu.rs`, `xunlei.rs`, `uc.rs`），删除旧 `uc.rs`；编排逻辑归口 `cloud/mod.rs`，`routes/shares.rs` 仅作 HTTP 适配。
+- **后果**：保留 `/api/uc/*` 和 `/api/cloud/*` 全部既有 HTTP 契约，消除内部反向依赖和 3 平台混写分支。
+
+## ADR-005：严格 SQLite 表所有权（`files` / `tasks` / `settings`）
+
+- **背景**：`updater.rs`、`tasks.rs`、`files.rs`、`routes.rs` 存在跨模块直接读写其他表的情况。
+- **决策**：确立单一表所有权并由 `arch-check` 强制守护：
+  - `files` 表 SQL 仅允许存在于 `backend/files/` 与 `db.rs`；
+  - `tasks` 表 SQL 仅允许存在于 `backend/tasks/` 与 `db.rs`；
+  - `settings` 表 SQL 仅允许存在于 `backend/settings.rs` 与 `db.rs`。
+  - 跨模块需求（如存储迁移需同事务更新 `tasks` 与 `settings`、任务完成需登记文件到 `files`、更新器需查询活跃任务数）均通过目标所有者的受控方法调用完成。
+- **后果**：schema 变更局部化，消除隐式 SQL 耦合。
+
+## ADR-006：前端单向分层与桌面能力隔离
+
+- **背景**：`@tauri-apps/*` 散落在 `api/index.ts`、`stores/updater.ts`、`views/Settings.vue`、`components/WindowControls.vue`；纯领域逻辑和 UI 耦合在千行级 SFC 中；`types/index.ts` 混入运行时对象。
+- **决策**：确立 `types → constants → utils → services/desktop → api → domain → stores/composables → components/views` 单向分层；`@tauri-apps/*` 仅允许由 `src/services/desktop.ts` 导入。
+- **后果**：核心领域逻辑（`utils`、`domain`）完全脱离浏览器与 Tauri 运行时，可在 Node 测试中直接验证。
+
+## ADR-007：零新增依赖的自动化架构守护
+
+- **背景**：项目刚经历严格依赖精简（`DEPENDENCY_AUDIT.md`），应避免重新引入繁重工具链。
+- **决策**：复用已安装的 `typescript` 编译器 AST 能力编写 `scripts/arch-check.mjs`，配合 `cargo clippy`、`cargo fmt` 和 `vue-tsc` 在 CI 中阻断架构熵回归。
+
+---
+
+## 待确认产品/破坏性变更事项（本轮严守向后兼容，仅记录决策备忘）
+
+1. **HTTP API 合并空间**：当前 `/api/uc/*`（`/api/uc/parse`、`/api/uc/list-folder`、`/api/uc/download`、`/api/cookie`）与 `/api/cloud/*`（`/api/cloud/*`、`/api/cloud/credentials/{platform}`）功能平行。未来如确认无外部调用方依赖旧 `/api/uc/*` 路径，可统一收敛到 `/api/cloud/*`。
+2. **`localStorage` 键名**：当前沿用历史键名 `ucd2-theme`、`ucd2-auto-update`、`ucd2-view` 以保留升级用户偏好；若未来需要重命名为 `folder-drive-*`，需配合一次性读取回退迁移。
+3. **UC 历史重下接口**：当前夸克/百度/迅雷走后端 `POST /api/cloud/redownload/:id`，UC 仍由前端遍历子目录并调用 `ucParse`/`ucDownload`。后续可评估是否将 UC 也并入统一后端重下接口。
+4. **原生托盘导航方式**：`lib.rs` 托盘菜单「下载管理」当前使用 `window.eval("location.hash = '#/downloads'")`，后续可考虑改为 Tauri 事件通知 Vue Router。
