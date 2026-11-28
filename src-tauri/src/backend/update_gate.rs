@@ -11,7 +11,14 @@ impl UpdateGate {
         self.0
             .clone()
             .try_read_owned()
-            .map_err(|_| "正在安装更新，请稍后再试".to_string())
+            .map_err(|_| "正在切换存储目录或安装更新，请稍后再试".to_string())
+    }
+
+    pub fn begin_storage_change(&self) -> Result<OwnedRwLockWriteGuard<()>, String> {
+        self.0
+            .clone()
+            .try_write_owned()
+            .map_err(|_| "仍有上传、文件写入或任务同步正在处理，请稍后切换存储目录".to_string())
     }
 
     pub fn begin_install(&self) -> Result<OwnedRwLockWriteGuard<()>, String> {

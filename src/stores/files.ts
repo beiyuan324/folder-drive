@@ -14,18 +14,25 @@ export const useFilesStore = defineStore('files', () => {
   const searchQuery = ref('');
   const searchResults = ref<FileNode[]>([]);
   const searching = ref(false);
+  let searchVersion = 0;
+  let directoryVersion = 0;
 
   async function doSearch() {
+    const version = ++searchVersion;
     const q = searchQuery.value.trim();
     if (!q) {
       searchResults.value = [];
+      searching.value = false;
       return;
     }
     searching.value = true;
     try {
-      searchResults.value = await api.search(q);
+      const results = await api.search(q);
+      if (version === searchVersion && searchQuery.value.trim() === q) {
+        searchResults.value = results;
+      }
     } finally {
-      searching.value = false;
+      if (version === searchVersion) searching.value = false;
     }
   }
 
@@ -43,20 +50,22 @@ export const useFilesStore = defineStore('files', () => {
   }
 
   async function refresh() {
+    const version = ++directoryVersion;
+    const parent = currentDir.value;
     loading.value = true;
     error.value = '';
     try {
-      items.value = await api.listFiles(currentDir.value);
-      // 重建面包屑：一次祖先链查询（根 → 当前目录），避免逐级 N 次请求
-      if (currentDir.value == null) {
-        breadcrumbs.value = [];
-      } else {
-        breadcrumbs.value = await api.ancestors(currentDir.value);
-      }
+      const [nextItems, nextBreadcrumbs] = await Promise.all([
+        api.listFiles(parent),
+        parent == null ? Promise.resolve([]) : api.ancestors(parent),
+      ]);
+      if (version !== directoryVersion) return;
+      items.value = nextItems;
+      breadcrumbs.value = nextBreadcrumbs;
     } catch (e) {
-      error.value = (e as Error).message;
+      if (version === directoryVersion) error.value = (e as Error).message;
     } finally {
-      loading.value = false;
+      if (version === directoryVersion) loading.value = false;
     }
   }
 

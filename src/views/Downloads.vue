@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onActivated, onDeactivated, ref, computed, watch } from 'vue';
+import { onActivated, ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useMessage, useDialog } from 'naive-ui';
 import {
@@ -91,8 +91,6 @@ async function clearCompleted() {
 }
 
 // 下载完成通知（WebView 系统通知）
-const notifiedIds = new Set<number>();
-const notifiedCookieIds = new Set<number>();
 function requestNotifyPermission() {
   try {
     if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
@@ -102,33 +100,6 @@ function requestNotifyPermission() {
     /* 非浏览器环境忽略 */
   }
 }
-function notify(title: string, body: string) {
-  try {
-    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-      new Notification(title, { body, silent: true });
-    }
-  } catch {
-    /* 通知失败不影响功能 */
-  }
-}
-function checkCompleted() {
-  for (const t of tasks.tasks) {
-    const uc = (t.metadata?.uc || t.metadata?.cloud || {}) as Record<string, unknown>;
-    const name = (uc.filename as string) || t.source_url?.split('/').pop() || `任务 ${t.id}`;
-    if (t.status === 'done' && !notifiedIds.has(t.id)) {
-      notifiedIds.add(t.id);
-      notify('下载完成', name);
-    }
-    if (t.status === 'cookie_expired' && !notifiedCookieIds.has(t.id)) {
-      notifiedCookieIds.add(t.id);
-      notify('UC Cookie 已失效', name);
-      message.warning(`「${name}」下载失败：UC Cookie 已失效，请到设置中更新后重新下载`, {
-        duration: 8000,
-      });
-    }
-  }
-}
-
 const showNew = ref(false);
 const source = ref<TaskSource>('url');
 const url = ref('');
@@ -246,12 +217,7 @@ function taskEta(t: TaskItem): string | null {
   return `${Math.floor(sec / 3600)} 时 ${Math.floor((sec % 3600) / 60)} 分`;
 }
 
-onActivated(() => {
-  tasks.startPolling(2000);
-  requestNotifyPermission();
-});
-onDeactivated(() => tasks.stopPolling());
-watch(() => tasks.tasks, checkCompleted, { deep: true });
+onActivated(requestNotifyPermission);
 </script>
 
 <template>

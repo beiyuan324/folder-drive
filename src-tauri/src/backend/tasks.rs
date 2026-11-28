@@ -137,6 +137,7 @@ pub struct TaskService {
     pub gopeed: Arc<GopeedManager>,
     pub client: reqwest::Client,
     speed_cache: Mutex<HashMap<i64, SpeedPoint>>,
+    mutation_lock: tokio::sync::Mutex<()>,
     poll_interval: Duration,
     update_gate: super::update_gate::UpdateGate,
 }
@@ -167,6 +168,7 @@ impl TaskService {
             gopeed,
             client,
             speed_cache: Mutex::new(HashMap::new()),
+            mutation_lock: tokio::sync::Mutex::new(()),
             poll_interval,
             update_gate,
         })
@@ -204,14 +206,13 @@ impl TaskService {
                 if !poll_service.has_sync_work() || !poll_service.gopeed.ready() {
                     continue;
                 }
-                if let Ok(list) = poll_service.gopeed.list_tasks().await {
-                    let _ = poll_service.sync_from_gopeed(list).await;
-                }
+                let _ = poll_service.sync_from_gopeed().await;
             }
         });
     }
 
     async fn on_started(&self) {
+        let _guard = self.mutation_lock.lock().await;
         self.resume_interrupted().await;
         let _ = self.apply_config_to_gopeed().await;
     }
@@ -384,7 +385,9 @@ impl TaskService {
                 {
                     return Err(ApiError::internal("无效的 torrent 文件"));
                 }
-                url = format!("file:///{}", candidate.to_string_lossy().replace('\\', "/"));
+                url = url::Url::from_file_path(&candidate)
+                    .map_err(|_| ApiError::bad_request("无效的 torrent 文件路径"))?
+                    .to_string();
                 temporary_torrent = Some(candidate);
             } else if let Some(id) = params.torrent_id {
                 let valid = {
@@ -394,7 +397,9 @@ impl TaskService {
                 let Some(row) = valid else {
                     return Err(ApiError::internal("无效的 torrent 文件"));
                 };
-                url = format!("file:///{}", row.path.replace('\\', "/"));
+                url = url::Url::from_file_path(&row.path)
+                    .map_err(|_| ApiError::bad_request("无效的 torrent 文件路径"))?
+                    .to_string();
             }
         }
 
@@ -409,6 +414,35 @@ impl TaskService {
                 let _ = std::fs::remove_file(path);
             }
             return Err(ApiError::internal("链接不合法"));
+        }
+
+        if params.source == "torrent" && lower.starts_with("file://") {
+            let source = url::Url::parse(&url)
+                .ok()
+                .and_then(|url| url.to_file_path().ok())
+                .ok_or_else(|| ApiError::bad_request("无效的 torrent 文件路径"))?;
+            if !source.to_string_lossy().to_lowercase().ends_with(".torrent") {
+                return Err(ApiError::bad_request("无效的 torrent 文件"));
+            }
+            let torrents = self.data_dir.join("torrents");
+            tokio::fs::create_dir_all(&torrents)
+                .await
+                .map_err(|e| ApiError::from_io(&e))?;
+            let saved = if source.parent() == Some(torrents.as_path()) {
+                source.clone()
+            } else {
+                let dest = torrents.join(format!("{}-{}.torrent", now_ms(), OsRng.next_u64()));
+                tokio::fs::copy(&source, &dest)
+                    .await
+                    .map_err(|e| ApiError::from_io(&e))?;
+                dest
+            };
+            url = url::Url::from_file_path(&saved)
+                .map_err(|_| ApiError::bad_request("无效的 torrent 文件路径"))?
+                .to_string();
+            metadata["torrentInfo"] = json!({
+                "name": source.file_name().unwrap().to_string_lossy(),
+            });
         }
 
         let random = OsRng.next_u64();
@@ -520,6 +554,7 @@ impl TaskService {
     }
 
     pub async fn pause(&self, id: i64) -> ApiResult<TaskDto> {
+        let _guard = self.mutation_lock.lock().await;
         let row = self
             .get_row(id)?
             .ok_or_else(|| ApiError::internal("任务不存在"))?;
@@ -543,6 +578,7 @@ impl TaskService {
     }
 
     pub async fn resume(&self, id: i64) -> ApiResult<TaskDto> {
+        let _guard = self.mutation_lock.lock().await;
         let row = self
             .get_row(id)?
             .ok_or_else(|| ApiError::internal("任务不存在"))?;
@@ -566,21 +602,38 @@ impl TaskService {
     }
 
     pub async fn remove(&self, id: i64, force: bool) -> ApiResult<()> {
+        let _guard = self.mutation_lock.lock().await;
         let row = self
             .get_row(id)?
             .ok_or_else(|| ApiError::internal("任务不存在"))?;
-        if !row.gopeed_id.is_empty() {
-            let _ = self.gopeed.remove(&row.gopeed_id, force).await;
+        let staging = self.storage.offline_dir().join(format!("task-{id}"));
+        // 强制删除只清理该任务的暂存目录，已登记文件由文件管理器删除。
+        // 旧版本完成任务的 target_dir 可能是存储根，绝不能交给引擎或递归删除。
+        if force && !norm_path(&staging).eq_ignore_ascii_case(&row.target_dir)
+            && row.status != "done"
+        {
+            return Err(ApiError::bad_request("任务暂存路径不匹配，拒绝删除文件"));
         }
-        if force {
-            let _ = std::fs::remove_dir_all(&row.target_dir);
-            let db = self.db.lock().unwrap();
-            let like = format!("{}/*", row.target_dir);
-            db.execute(
-                "DELETE FROM files WHERE path = ?1 OR path LIKE ?2",
-                params![row.target_dir, like],
-            )
-            .map_err(ApiError::from_db)?;
+        if !row.gopeed_id.is_empty() {
+            let result = self.gopeed.remove(&row.gopeed_id, false).await;
+            if matches!(row.status.as_str(), "queued" | "running" | "paused") {
+                result.map_err(ApiError::internal)?;
+            }
+        }
+        if force && staging.exists() {
+            let offline = std::fs::canonicalize(self.storage.offline_dir())
+                .map_err(|e| ApiError::from_io(&e))?;
+            let storage = std::fs::canonicalize(self.storage.get())
+                .map_err(|e| ApiError::from_io(&e))?;
+            let target = std::fs::canonicalize(&staging).map_err(|e| ApiError::from_io(&e))?;
+            if offline.parent() != Some(storage.as_path())
+                || offline.file_name() != Some(std::ffi::OsStr::new("offline"))
+                || target.parent() != Some(offline.as_path())
+                || target.file_name() != staging.file_name()
+            {
+                return Err(ApiError::bad_request("非法任务暂存路径"));
+            }
+            std::fs::remove_dir_all(&target).map_err(|e| ApiError::from_io(&e))?;
         }
         let db = self.db.lock().unwrap();
         db.execute("DELETE FROM tasks WHERE id = ?1", [id])
@@ -589,7 +642,9 @@ impl TaskService {
     }
 
     /// 同步一轮 gopeed 任务结果。
-    pub async fn sync_from_gopeed(&self, gopeed_tasks: Vec<Value>) -> ApiResult<()> {
+    pub async fn sync_from_gopeed(&self) -> ApiResult<()> {
+        let _guard = self.mutation_lock.lock().await;
+        let gopeed_tasks = self.gopeed.list_tasks().await.map_err(ApiError::internal)?;
         let by_id: HashMap<String, Value> = gopeed_tasks
             .into_iter()
             .filter_map(|task| value_string(task.get("id")).map(|id| (id, task)))
@@ -600,7 +655,7 @@ impl TaskService {
                 &db,
                 "SELECT id, gopeed_id, source, source_url, status, progress, speed, error,
                         target_dir, metadata, created_at, updated_at, finished_at
-                 FROM tasks WHERE gopeed_id != ''",
+                 FROM tasks WHERE gopeed_id != '' AND status NOT IN ('done','replaced')",
             )?
         };
         for row in local_rows {
@@ -1023,11 +1078,6 @@ impl TaskService {
             }
         }
         let _ = std::fs::remove_dir_all(&target);
-        db.execute(
-            "UPDATE tasks SET target_dir = ?1 WHERE id = ?2",
-            params![norm_path(&storage), task_id],
-        )
-        .map_err(ApiError::from_db)?;
         Ok(())
     }
 }

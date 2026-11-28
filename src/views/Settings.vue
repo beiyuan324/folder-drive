@@ -94,7 +94,10 @@ async function saveStorageDir() {
     const info = await settings.saveStorageDir(dir, moveFiles.value);
     movedFiles.value = info?.movedFiles ?? 0;
     storageChanged.value = true;
-    message.success(info?.changed ? '存储目录已切换，文件已就位' : '当前已是该目录');
+    message.success(info?.changed ? '存储目录已切换' : '当前已是该目录');
+    if (info?.remainingCopies) {
+      message.warning(`新目录已生效，旧目录仍有 ${info.remainingCopies} 个文件因占用或内容变化未清理`, { duration: 8000 });
+    }
   } catch (e) {
     message.error((e as Error).message);
   } finally {
@@ -194,7 +197,7 @@ onActivated(refreshAll);
             </div>
             <div class="storage-options-row">
               <n-checkbox v-model:checked="moveFiles"
-                >迁移现有文件</n-checkbox
+                >迁移现有文件（目标目录需为空）</n-checkbox
               >
             </div>
             <div class="storage-actions-row">

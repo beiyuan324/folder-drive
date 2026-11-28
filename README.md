@@ -17,7 +17,7 @@ folder-drive 是 Windows 上的个人文件管理与多网盘下载工具，将�
 - 文件浏览、网格/列表视图、拖拽上传、预览、搜索、新建、重命名、移动和删除
 - HTTP(S)、磁力和 `.torrent` 离线任务，支持暂停、继续、进度、速度和剩余时间
 - UC、夸克、百度、迅雷官方分享链接解析，支持目录浏览、单文件及递归批量下载，统一使用 Gopeed
-- UC 直链过期自动刷新；夸克、百度、迅雷可在历史记录中重新解析官方直链下载
+- UC 直链过期自动刷新；四家网盘均可从历史记录重新解析下载，支持 UC 子目录文件
 - 下载完成后自动登记到网盘文件树，历史记录可查看和清理
 - 存储目录可迁移，各网盘 Cookie 和登录凭据使用 AES-256-GCM 加密保存在本机
 - 关闭窗口进入托盘，下载可在后台继续
@@ -32,7 +32,7 @@ folder-drive.exe (Tauri 壳 + Rust HTTP 后端)
 
 Rust 后端在 Tauri 主进程内运行 axum HTTP 服务，只监听 `127.0.0.1`。默认端口为 `17210`，被占用时在 `17210..17229` 中选择可用端口，并将实际端口写入 `%APPDATA%/folder-drive/server.port`。前端继续通过 Tauri `get_server_port` 或端口扫描发现服务。
 
-SQLite 使用 `rusqlite bundled`，数据库文件为 `%APPDATA%/folder-drive/data/folder-drive.db`。文件本体保存在 `storage/`，离线任务暂存于 `storage/offline/`，gopeed 数据保存在 `gopeed/`。数据库、文件、下载引擎数据和 `.secret` 加密密钥共同组成用户数据；迁移时需一起保留。自定义存储目录仍使用设置中保存的路径。
+SQLite 使用 `rusqlite bundled`，数据库文件为 `%APPDATA%/folder-drive/data/folder-drive.db`。文件本体保存在 `storage/`，离线任务暂存于 `storage/offline/`，上传的种子副本保存在 `torrents/` 供历史重新下载，gopeed 数据保存在 `gopeed/`。数据库、文件、下载引擎数据和 `.secret` 加密密钥共同组成用户数据；迁移时需一起保留。自定义存储目录仍使用设置中保存的路径。
 
 ## 安装与构建
 
@@ -79,7 +79,9 @@ npm run dev:backend
 
 默认应用数据目录为 `%APPDATA%/folder-drive/`，WebView 数据位于 `%LOCALAPPDATA%/com.folderdrive.app/`。开发环境可通过 `FOLDER_DRIVE_DATA_DIR` 和 `FOLDER_DRIVE_STORAGE_DIR` 覆盖应用数据目录与文件存储目录。
 
-从其他数据目录迁入时，先退出应用和下载引擎，备份后将数据库、`.secret`、`storage/`、`gopeed/` 等一起迁移到新数据目录，数据库文件命名为 `data/folder-drive.db`。数据库和下载引擎任务中若保存了被迁移目录的绝对路径，也需同步迁移；位于目录外的自定义存储路径保持原值。新名称使用独立的应用标识和安装目录，已有安装需手动安装 folder-drive。
+在设置页切换存储目录前，需先完成或删除未完成的下载任务。勾选「迁移现有文件」时，选择空目录；应用会复制磁盘中的文件和目录（含未浏览、未登记的文件），成功后切换存储位置并清理旧副本。迁移期间阻止其他文件写入；复制或数据库切换失败时保留原目录。未能清理的旧副本会单独提示。取消勾选时直接使用新目录，原文件保留在旧位置。
+
+从其他数据目录迁入时，先退出应用和下载引擎，备份后将数据库、`.secret`、`storage/`、`torrents/`、`gopeed/` 等一起迁移到新数据目录，数据库文件命名为 `data/folder-drive.db`。数据库和下载引擎任务中若保存了被迁移目录的绝对路径，也需同步迁移；位于目录外的自定义存储路径保持原值。新名称使用独立的应用标识和安装目录，已有安装需手动安装 folder-drive。
 
 ## 应用内更新
 

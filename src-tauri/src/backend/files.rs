@@ -1,6 +1,7 @@
 //! 文件服务：文件系统为事实源，SQLite 只存元数据缓存。
 //! 对标现有文件服务行为，保持文件树和 HTTP DTO 契约不变。
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -122,10 +123,14 @@ pub fn resolve_dir_path(db: &Connection, storage: &Path, parent: &ParentRef) -> 
 }
 
 /// 列目录：扫描磁盘并同步缓存。
-pub fn list_dir(db: &Connection, storage: &Path, parent: &ParentRef) -> ApiResult<Vec<FileDto>> {
-    let dir_path = resolve_dir_path(db, storage, parent)?;
+pub fn list_dir(db: &Mutex<Connection>, storage: &Path, parent: &ParentRef) -> ApiResult<Vec<FileDto>> {
+    let dir_path = {
+        let conn = db.lock().unwrap();
+        resolve_dir_path(&conn, storage, parent)?
+    };
     if !dir_path.exists() {
-        prune_missing(db, &dir_path);
+        let conn = db.lock().unwrap();
+        prune_missing(&conn, &dir_path);
         return Ok(Vec::new());
     }
 
@@ -134,6 +139,14 @@ pub fn list_dir(db: &Connection, storage: &Path, parent: &ParentRef) -> ApiResul
         .into_iter()
         .filter(|entry| norm_path(&dir_path.join(&entry.name)) != offline)
         .collect::<Vec<_>>();
+    let mut conn = db.lock().unwrap();
+    if let ParentRef::Id(id) = parent {
+        if !get_row(&conn, *id).is_some_and(|row| row.path == norm_path(&dir_path)) {
+            return Err(ApiError::bad_request("目录已变更，请刷新后重试"));
+        }
+    }
+    let tx = conn.transaction().map_err(ApiError::from_db)?;
+    let db = &tx;
     let existing = child_rows(db, parent)?;
     let parent_id = match parent {
         ParentRef::Root => None,
@@ -180,30 +193,26 @@ pub fn list_dir(db: &Connection, storage: &Path, parent: &ParentRef) -> ApiResul
     }
     drop(upsert);
 
+    let entry_paths: HashSet<String> = entries
+        .iter()
+        .map(|entry| norm_path(&dir_path.join(&entry.name)))
+        .collect();
     // FK ON DELETE CASCADE 会同时清掉缺失目录的递归后代。
     let mut delete = db
         .prepare("DELETE FROM files WHERE id = ?1")
         .map_err(ApiError::from_db)?;
     for row in existing {
-        if !entries_path_contains(&dir_path, &row.path, &entries) {
+        if !entry_paths.contains(&row.path) {
             delete.execute([row.id]).map_err(ApiError::from_db)?;
         }
     }
     drop(delete);
-    Ok(child_rows(db, parent)?
+    let result = child_rows(db, parent)?
         .into_iter()
         .map(|r| r.dto())
-        .collect())
-}
-
-fn entries_path_contains(
-    dir: &Path,
-    row_path: &str,
-    entries: &[super::util::DirEntryInfo],
-) -> bool {
-    entries
-        .iter()
-        .any(|entry| norm_path(&dir.join(&entry.name)) == row_path)
+        .collect();
+    tx.commit().map_err(ApiError::from_db)?;
+    Ok(result)
 }
 
 fn prune_missing(db: &Connection, dir_path: &Path) {
@@ -225,59 +234,192 @@ fn prune_missing(db: &Connection, dir_path: &Path) {
     }
 }
 
-/// 迁移存储根目录，返回实际移动的文件数。
-pub fn move_storage_dir(db: &Connection, from: &Path, to: &Path) -> ApiResult<i64> {
+/// 先按磁盘清单复制，再原子切换路径和设置；提交前失败时撤销本次复制。
+/// 返回文件数及未能清理的旧副本数。耗时 I/O 不持有数据库锁。
+pub fn move_storage_dir(
+    db: &Mutex<Connection>,
+    storage: &super::config::Storage,
+    from: &Path,
+    to: &Path,
+    setting: &str,
+) -> ApiResult<(i64, usize)> {
     let old_root = norm_path(from);
     let new_root = norm_path(to);
-    if old_root.eq_ignore_ascii_case(&new_root) {
-        return Ok(0);
+    if relative_suffix(&old_root, &new_root).is_some()
+        || relative_suffix(&new_root, &old_root).is_some()
+    {
+        return Err(ApiError::bad_request("新旧存储目录不能相同或互相包含"));
     }
-    std::fs::create_dir_all(to).map_err(io_error)?;
-    let mut stmt = db
-        .prepare(
-            "SELECT id, name, parent_id, is_dir, path, size, mime, created_at, updated_at
-             FROM files ORDER BY is_dir DESC, id ASC",
-        )
-        .map_err(ApiError::from_db)?;
-    let rows = stmt
-        .query_map([], row_from_sql)
-        .map_err(ApiError::from_db)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(ApiError::from_db)?;
-    drop(stmt);
 
-    let mut moved = 0i64;
-    for row in rows {
-        let Some(relative) = relative_suffix(&old_root, &row.path) else {
-            continue;
-        };
-        let dest = if relative.is_empty() {
-            to.to_path_buf()
-        } else {
-            to.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR))
-        };
-        if row.is_dir {
-            std::fs::create_dir_all(&dest).map_err(io_error)?;
-        } else if Path::new(&row.path).exists() {
-            if let Some(parent) = dest.parent() {
-                std::fs::create_dir_all(parent).map_err(io_error)?;
-            }
-            move_path(Path::new(&row.path), &dest).map_err(io_error)?;
-            moved += 1;
-        }
-        db.execute(
-            "UPDATE files SET path = ?1 WHERE id = ?2",
-            params![norm_path(&dest), row.id],
-        )
-        .map_err(ApiError::from_db)?;
+    if std::fs::read_dir(to).map_err(io_error)?.next().is_some() {
+        return Err(ApiError::bad_request("迁移目标必须为空目录，以免覆盖现有文件"));
     }
-    Ok(moved)
+    let mut directories = vec![PathBuf::new()];
+    let mut sources = Vec::new();
+    let mut index = 0;
+    while index < directories.len() {
+        let relative = directories[index].clone();
+        for entry in std::fs::read_dir(from.join(&relative)).map_err(io_error)? {
+            let entry = entry.map_err(io_error)?;
+            let metadata = std::fs::symlink_metadata(entry.path()).map_err(io_error)?;
+            let mut linked = metadata.file_type().is_symlink();
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                linked |= metadata.file_attributes() & 0x400 != 0;
+            }
+            if linked {
+                return Err(ApiError::bad_request(format!(
+                    "存储目录包含链接或重解析点，请先移出后迁移: {}",
+                    entry.path().display()
+                )));
+            }
+            let child = relative.join(entry.file_name());
+            let dest = to.join(&child);
+            if metadata.is_dir() {
+                if dest.exists() && !dest.is_dir() {
+                    return Err(ApiError::bad_request(format!("目标路径冲突: {}", dest.display())));
+                }
+                directories.push(child);
+            } else {
+                if dest.exists() {
+                    return Err(ApiError::bad_request(format!("目标文件已存在: {}", dest.display())));
+                }
+                sources.push(child);
+            }
+        }
+        index += 1;
+    }
+
+    let mut created_files = Vec::new();
+    let mut created_dirs = Vec::new();
+    let mut snapshots = Vec::new();
+    let copied = (|| -> ApiResult<()> {
+        for relative in &directories {
+            let dest = to.join(relative);
+            if !dest.exists() {
+                std::fs::create_dir(&dest).map_err(io_error)?;
+                created_dirs.push(dest);
+            }
+        }
+        for relative in &sources {
+            let source = from.join(relative);
+            let dest = to.join(relative);
+            let mut input = std::fs::File::open(&source).map_err(io_error)?;
+            let before = input.metadata().map_err(io_error)?;
+            let modified = before.modified().map_err(io_error)?;
+            let mut output = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&dest)
+                .map_err(io_error)?;
+            created_files.push(dest);
+            let bytes = std::io::copy(&mut input, &mut output).map_err(io_error)?;
+            output.sync_all().map_err(io_error)?;
+            let after = input.metadata().map_err(io_error)?;
+            if bytes != before.len() || after.len() != before.len()
+                || after.modified().map_err(io_error)? != modified
+            {
+                return Err(ApiError::bad_request(format!("文件在迁移期间发生变化: {}", source.display())));
+            }
+            snapshots.push((source, before.len(), modified));
+        }
+
+        let mut conn = db.lock().unwrap();
+        let tx = conn.transaction().map_err(ApiError::from_db)?;
+        let rows = {
+            let mut stmt = tx.prepare("SELECT id, path FROM files").map_err(ApiError::from_db)?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            }).map_err(ApiError::from_db)?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(ApiError::from_db)?
+        };
+        for (id, path) in rows {
+            if let Some(relative) = relative_suffix(&old_root, &path) {
+                tx.execute(
+                    "UPDATE files SET path = ?1 WHERE id = ?2",
+                    params![norm_path(&to.join(relative)), id],
+                ).map_err(ApiError::from_db)?;
+            }
+        }
+        let task_paths = {
+            let mut stmt = tx.prepare("SELECT id, target_dir, source_url FROM tasks")
+                .map_err(ApiError::from_db)?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+            }).map_err(ApiError::from_db)?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(ApiError::from_db)?
+        };
+        for (id, path, source_url) in task_paths {
+            if let Some(relative) = relative_suffix(&old_root, &path) {
+                tx.execute(
+                    "UPDATE tasks SET target_dir = ?1 WHERE id = ?2",
+                    params![norm_path(&to.join(relative)), id],
+                ).map_err(ApiError::from_db)?;
+            }
+            if source_url.starts_with("file:") {
+                let source = url::Url::parse(&source_url)
+                    .ok().and_then(|url| url.to_file_path().ok())
+                    .ok_or_else(|| ApiError::bad_request("任务中的本地种子路径不合法"))?;
+                if let Some(relative) = relative_suffix(&old_root, &norm_path(&source)) {
+                    let next = url::Url::from_file_path(to.join(relative))
+                        .map_err(|_| ApiError::bad_request("迁移后的种子路径不合法"))?;
+                    tx.execute(
+                        "UPDATE tasks SET source_url = ?1 WHERE id = ?2",
+                        params![next.as_str(), id],
+                    ).map_err(ApiError::from_db)?;
+                }
+            }
+        }
+        tx.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES ('storage_dir', ?1, ?2)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            params![setting, now_iso()],
+        ).map_err(ApiError::from_db)?;
+        tx.commit().map_err(ApiError::from_db)?;
+        storage.set(to.to_path_buf());
+        Ok(())
+    })();
+
+    if let Err(mut err) = copied {
+        let mut remaining = 0;
+        for path in created_files.iter().rev() {
+            if std::fs::remove_file(path).is_err() {
+                remaining += 1;
+            }
+        }
+        for path in created_dirs.iter().rev() {
+            if std::fs::remove_dir(path).is_err() {
+                remaining += 1;
+            }
+        }
+        if remaining > 0 {
+            err.message.push_str(&format!("；原目录保持不变，目标目录有 {remaining} 项副本未清理"));
+        }
+        return Err(err);
+    }
+
+    // 提交后只删除清单中的源文件和空目录，保留迁移期间外部新增的内容。
+    let mut remaining = 0;
+    for (source, size, modified) in snapshots {
+        let unchanged = std::fs::metadata(&source).is_ok_and(|meta| {
+            meta.len() == size && meta.modified().is_ok_and(|time| time == modified)
+        });
+        if !unchanged || std::fs::remove_file(&source).is_err() {
+            remaining += 1;
+        }
+    }
+    for relative in directories.iter().rev() {
+        let _ = std::fs::remove_dir(from.join(relative));
+    }
+    Ok((sources.len() as i64, remaining))
 }
 
 fn valid_name(name: &str) -> bool {
     let count = name.chars().count();
     count >= 1
         && count <= 255
+        && !matches!(name, "." | "..")
         && !name
             .chars()
             .any(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
@@ -358,8 +500,17 @@ pub fn rename(db: &Connection, storage: &Path, id: i64, patch: RenamePatch) -> A
     if !valid_name(&name) {
         return Err(ApiError::bad_request("名称不合法"));
     }
-    let new_path = unique_path(&target_dir.join(&name));
-    assert_inside(storage, &new_path)?;
+    let requested_path = target_dir.join(&name);
+    assert_inside(storage, &requested_path)?;
+    if norm_path(&requested_path) == row.path {
+        return Ok(row.dto());
+    }
+    let new_path = if norm_path(&requested_path).eq_ignore_ascii_case(&row.path) {
+        requested_path
+    } else {
+        unique_path(&requested_path)
+    };
+    let actual_name = new_path.file_name().unwrap().to_string_lossy().to_string();
     std::fs::rename(Path::new(&row.path), &new_path).map_err(io_error)?;
     let new_db_path = norm_path(&new_path);
     let new_parent = match patch.parent {
@@ -369,7 +520,7 @@ pub fn rename(db: &Connection, storage: &Path, id: i64, patch: RenamePatch) -> A
     };
     db.execute(
         "UPDATE files SET name = ?1, parent_id = ?2, path = ?3, updated_at = ?4 WHERE id = ?5",
-        params![name, new_parent, new_db_path, now_iso(), row.id],
+        params![actual_name, new_parent, new_db_path, now_iso(), row.id],
     )
     .map_err(ApiError::from_db)?;
     if row.is_dir && row.path != new_db_path {

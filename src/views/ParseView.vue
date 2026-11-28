@@ -88,9 +88,11 @@ async function parseAll() {
 
 async function switchLink(idx: number) {
   activeIdx.value = idx;
-  crumbStack.value = [{ name: '分享根目录', pdirFid: null }];
+  crumbStack.value = [{ name: '分享根目录', pdirFid: parsed.value[idx].pdirFid }];
   selectedFids.value = new Set();
-  currentFiles.value = parsed.value[idx].files;
+  currentFiles.value = parsed.value[idx].files.map((file) => ({
+    ...file, parent_id: file.parent_id ?? parsed.value[idx].pdirFid ?? undefined,
+  }));
 }
 
 async function loadFolder(share: DriveParseResult, parent: string | null) {
@@ -99,7 +101,7 @@ async function loadFolder(share: DriveParseResult, parent: string | null) {
     const result = await api.listShareFolder(share, parent);
     if (result.session) share.session = result.session;
     if (active.value === share) {
-      currentFiles.value = result.files;
+      currentFiles.value = result.files.map((file) => ({ ...file, parent_id: file.parent_id ?? parent ?? undefined }));
       selectedFids.value = new Set();
     }
     return true;
@@ -158,7 +160,7 @@ async function flattenFiles(share: DriveParseResult, parent: string | null, visi
   if (result.session) share.session = result.session;
   const files: DriveFile[] = [];
   for (const file of result.files) {
-    if (file.file) files.push(file);
+    if (file.file) files.push({ ...file, parent_id: file.parent_id ?? parent ?? undefined });
     else files.push(...await flattenFiles(share, file.fid, visited));
   }
   return files;

@@ -64,7 +64,20 @@ async function reDownload(t: TaskItem) {
       const uc = (t.metadata?.uc || {}) as Record<string, string>;
       if (!uc.shareLink) return message.error('缺少原始分享链接，无法重新下载');
       const r = await api.ucParse(uc.shareLink);
-      const f = r.files.find((x) => x.fid === uc.fid);
+      let f = r.files.find((x) => x.fid === uc.fid);
+      let parentFid = r.pdirFid;
+      const pending = r.files.filter((x) => !x.file).map((x) => x.fid);
+      if (uc.parentFid) pending.unshift(uc.parentFid);
+      const visited = new Set<string>();
+      while (!f && pending.length) {
+        const parent = pending.shift()!;
+        if (visited.has(parent)) continue;
+        visited.add(parent);
+        const result = await api.listShareFolder(r, parent);
+        f = result.files.find((x) => x.fid === uc.fid);
+        if (f) parentFid = parent;
+        else pending.push(...result.files.filter((x) => !x.file).map((x) => x.fid));
+      }
       if (!f) return message.error('分享中已找不到该文件');
       await api.ucDownload({
         shareId: r.shareId,
@@ -76,6 +89,7 @@ async function reDownload(t: TaskItem) {
         ctoken: r.session.ctoken,
         cookies: r.session.cookies,
         shareLink: r.shareLink,
+        parentFid,
       });
       message.success('已创建重新下载任务');
     } else {
@@ -104,21 +118,23 @@ async function copyLink(t: TaskItem) {
   }
 }
 
-async function clearAll() {
-  const ok = await dialog.warning({
+function clearAll() {
+  dialog.warning({
     title: '清空历史确认',
     content: `确定清空全部 ${history.value.length} 条历史记录吗？此操作不可恢复。`,
     positiveText: '清空',
     negativeText: '取消',
+    onPositiveClick: async () => {
+      try {
+        const r = await api.clearHistory();
+        history.value = [];
+        message.success(`已清空 ${r.deleted} 条记录`);
+      } catch (e) {
+        message.error((e as Error).message);
+        return false;
+      }
+    },
   });
-  if (!ok) return;
-  try {
-    const r = await api.clearHistory();
-    history.value = [];
-    message.success(`已清空 ${r.deleted} 条记录`);
-  } catch (e) {
-    message.error((e as Error).message);
-  }
 }
 
 function fmtTime(iso: string | null) {
@@ -131,7 +147,8 @@ function fmtTime(iso: string | null) {
 function fileName(t: TaskItem): string {
   const uc = (t.metadata?.uc || t.metadata?.cloud || {}) as Record<string, string>;
   return (
-    uc.filename || t.source_url?.split('?')[0]?.split('/').filter(Boolean).pop() || `任务 ${t.id}`
+    uc.filename || (t.metadata.torrentInfo as { name?: string } | undefined)?.name
+      || t.source_url?.split('?')[0]?.split('/').filter(Boolean).pop() || `任务 ${t.id}`
   );
 }
 </script>

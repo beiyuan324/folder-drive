@@ -7,6 +7,10 @@ export const useTasksStore = defineStore('tasks', () => {
   const tasks = ref<TaskItem[]>([]);
   const loading = ref(false);
   const pollTimer = ref<number | null>(null);
+  let refreshPromise: Promise<void> | null = null;
+  let polling = false;
+  let initialized = false;
+  let pollVersion = 0;
 
   /** 轮询合并：逐条比对关键字段，全等时保留旧数组引用（组件不重渲染）。
    *  后端仅在状态/进度/速度/错误实际变化时才更新行（updated_at 随之变化），
@@ -29,10 +33,19 @@ export const useTasksStore = defineStore('tasks', () => {
     tasks.value = next;
   }
 
-  async function refresh() {
-    try {
-      applyTasks(await api.listTasks());
-    } catch { /* 后端暂不可达 */ }
+  function refresh(): Promise<void> {
+    if (refreshPromise) return refreshPromise;
+    refreshPromise = (async () => {
+      loading.value = !initialized;
+      try {
+        applyTasks(await api.listTasks());
+        initialized = true;
+      } catch { /* 后端暂不可达 */ } finally {
+        loading.value = false;
+        refreshPromise = null;
+      }
+    })();
+    return refreshPromise;
   }
 
   async function create(payload: { source: TaskSource; url?: string; torrentId?: number; torrentName?: string; connections?: number }) {
@@ -56,16 +69,25 @@ export const useTasksStore = defineStore('tasks', () => {
     await refresh();
   }
 
-  /** 2s 轮询任务列表（后端由 gopeed 轮询驱动，前端再拉一次） */
+  /** 应用级串行轮询：等待上次请求完成后再安排下一次。 */
   function startPolling(interval = 2000) {
-    stopPolling();
-    refresh();
-    pollTimer.value = window.setInterval(refresh, interval);
+    if (polling) return;
+    polling = true;
+    const version = ++pollVersion;
+    const poll = async () => {
+      await refresh();
+      if (polling && version === pollVersion) {
+        pollTimer.value = window.setTimeout(poll, interval);
+      }
+    };
+    void poll();
   }
 
   function stopPolling() {
+    polling = false;
+    pollVersion++;
     if (pollTimer.value != null) {
-      clearInterval(pollTimer.value);
+      window.clearTimeout(pollTimer.value);
       pollTimer.value = null;
     }
   }

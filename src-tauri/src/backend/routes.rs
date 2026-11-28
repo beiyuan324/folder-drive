@@ -30,8 +30,8 @@ use super::files::{self, RenamePatch};
 use super::models::{download_config_json, ParentRef};
 use super::tasks::{ConfigPatch, CreateTaskParams};
 use super::util::{
-    basename_of, encode_uri_component, is_previewable, mime_of, norm_path, now_ms, resolve_path,
-    value_i64,
+    basename_of, canonical_path, encode_uri_component, is_previewable, mime_of, norm_path, now_ms,
+    relative_suffix, resolve_path, value_i64,
 };
 use super::AppState;
 
@@ -125,7 +125,14 @@ async fn update_gate_middleware(
     req: Request,
     next: Next,
 ) -> Response {
-    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
+    let path = req.uri().path();
+    // 切换存储目录由处理器取得独占许可，并将许可交给阻塞任务持有。
+    if path == "/api/settings/storage-dir" && req.method() == Method::PUT {
+        return next.run(req).await;
+    }
+    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS)
+        && !matches!(path, "/api/files" | "/api/tree")
+    {
         return next.run(req).await;
     }
     // 在读取请求体前持有许可，覆盖整个上传、任务创建和数据迁移过程。
@@ -279,6 +286,8 @@ async fn set_storage_dir(
         .and_then(|o| o.get("moveFiles"))
         .map(|v| v != &Value::Bool(false))
         .unwrap_or(true);
+    let guard = state.update_gate.begin_storage_change()
+        .map_err(|error| ApiError::with_kind(503, error, "storage_busy"))?;
     let current = state.storage.get();
     let target = if raw.is_empty() {
         state.default_storage.clone()
@@ -293,28 +302,62 @@ async fn set_storage_dir(
         return Ok(Json(payload));
     }
 
-    std::fs::create_dir_all(&target).map_err(|e| ApiError::from_io(&e))?;
-    let probe = target.join(format!(".ucd2-write-test-{}-{}", now_ms(), random_suffix()));
-    std::fs::write(&probe, b"ok").map_err(|e| ApiError::from_io(&e))?;
-    let _ = std::fs::remove_file(&probe);
-
-    let moved = if move_files {
-        let db = state.db.lock().unwrap();
-        files::move_storage_dir(&db, &current, &target)?
-    } else {
-        0
-    };
-    {
-        let db = state.db.lock().unwrap();
-        set_setting(&db, "storage_dir", &raw);
-    }
-    state.storage.set(target);
-    ensure_dirs(&state)?;
+    let worker = state.clone();
+    let (changed, moved, remaining) = tokio::task::spawn_blocking(move || -> ApiResult<(bool, i64, usize)> {
+        let _guard = guard;
+        {
+            let db = worker.db.lock().unwrap();
+            let pending: i64 = db.query_row(
+                "SELECT COUNT(*) FROM tasks WHERE gopeed_id != '' AND status NOT IN ('done','replaced')",
+                [],
+                |row| row.get(0),
+            ).map_err(ApiError::from_db)?;
+            if pending > 0 {
+                return Err(ApiError::bad_request("请先完成或删除未完成的下载任务，再切换存储目录"));
+            }
+        }
+        std::fs::create_dir_all(&target).map_err(|e| ApiError::from_io(&e))?;
+        let current_real = canonical_path(&current).map_err(|e| ApiError::from_io(&e))?;
+        let target = canonical_path(&target).map_err(|e| ApiError::from_io(&e))?;
+        if current_real == target {
+            return Ok((false, 0, 0));
+        }
+        if move_files && (relative_suffix(&norm_path(&current_real), &norm_path(&target)).is_some()
+            || relative_suffix(&norm_path(&target), &norm_path(&current_real)).is_some())
+        {
+            return Err(ApiError::bad_request("新旧存储目录不能互相包含"));
+        }
+        let raw = if raw.is_empty() { raw } else { norm_path(&target) };
+        let probe = target.join(format!(".folder-drive-write-{}-{}", now_ms(), random_suffix()));
+        let probe_file = std::fs::OpenOptions::new()
+            .write(true).create_new(true).open(&probe)
+            .map_err(|e| ApiError::from_io(&e))?;
+        drop(probe_file);
+        std::fs::remove_file(&probe).map_err(|e| ApiError::from_io(&e))?;
+        let result = if move_files {
+            files::move_storage_dir(&worker.db, &worker.storage, &current, &target, &raw)?
+        } else {
+            std::fs::create_dir_all(target.join("offline")).map_err(|e| ApiError::from_io(&e))?;
+            let mut db = worker.db.lock().unwrap();
+            let tx = db.transaction().map_err(ApiError::from_db)?;
+            tx.execute("DELETE FROM files", []).map_err(ApiError::from_db)?;
+            tx.execute(
+                "INSERT INTO settings (key, value, updated_at) VALUES ('storage_dir', ?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                rusqlite::params![raw, super::util::now_iso()],
+            ).map_err(ApiError::from_db)?;
+            tx.commit().map_err(ApiError::from_db)?;
+            worker.storage.set(target);
+            (0, 0)
+        };
+        Ok((true, result.0, result.1))
+    }).await.map_err(|error| ApiError::internal(format!("存储目录切换失败: {error}")))??;
 
     let mut payload = settings_payload(&state);
     if let Some(obj) = payload.as_object_mut() {
-        obj.insert("changed".to_string(), json!(true));
+        obj.insert("changed".to_string(), json!(changed));
         obj.insert("movedFiles".to_string(), json!(moved));
+        obj.insert("remainingCopies".to_string(), json!(remaining));
     }
     Ok(Json(payload))
 }
@@ -322,20 +365,6 @@ async fn set_storage_dir(
 fn random_suffix() -> String {
     use rand_core::{OsRng, RngCore};
     format!("{:x}", OsRng.next_u64())
-}
-
-fn ensure_dirs(state: &AppState) -> ApiResult<()> {
-    for dir in [
-        state.paths.data_dir.clone(),
-        state.paths.db_dir.clone(),
-        state.paths.gopeed_dir.clone(),
-        state.storage.get(),
-        state.storage.offline_dir(),
-        state.paths.data_dir.join("tmp"),
-    ] {
-        std::fs::create_dir_all(dir).map_err(|e| ApiError::from_io(&e))?;
-    }
-    Ok(())
 }
 
 fn parent_from_query(query: &HashMap<String, String>) -> ParentRef {
@@ -354,9 +383,14 @@ async fn list_files(
     Query(query): Query<HashMap<String, String>>,
 ) -> ApiResult<Json<Vec<super::models::FileDto>>> {
     let parent = parent_from_query(&query);
-    let storage = state.storage.get();
-    let db = state.db.lock().unwrap();
-    Ok(Json(files::list_dir(&db, &storage, &parent)?))
+    let guard = state.update_gate.enter()
+        .map_err(|error| ApiError::with_kind(503, error, "storage_busy"))?;
+    let items = tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        let storage = state.storage.get();
+        files::list_dir(&state.db, &storage, &parent)
+    }).await.map_err(|error| ApiError::internal(format!("读取目录失败: {error}")))??;
+    Ok(Json(items))
 }
 
 async fn get_file(
@@ -1230,6 +1264,7 @@ async fn uc_download(
         "stoken": stoken,
         "fid": fid,
         "shareFidToken": share_fid_token,
+        "parentFid": object.and_then(|o| o.get("parentFid")).and_then(Value::as_str),
         "shareLink": object.and_then(|o| o.get("shareLink")).and_then(Value::as_str).unwrap_or(""),
         "filename": object.and_then(|o| o.get("filename")).and_then(Value::as_str).unwrap_or(""),
         "size": value_i64(object.and_then(|o| o.get("size"))).unwrap_or(0),

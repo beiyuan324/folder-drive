@@ -67,8 +67,9 @@ export function resetBase(): void {
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   let lastErr: unknown;
-  // 网络层错误（后端尚未就绪/重启/连接被拒）自动重试并重新探测 base；业务错误直接抛出
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  // 写请求可能已在服务端成功，响应中断时不能自动重复执行。
+  const attempts = method === 'GET' || method === 'HEAD' ? 3 : 1;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
       const base = await getBase();
       const res = await fetch(base + path, {
@@ -88,7 +89,7 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
       if (!isNetworkError(e)) throw e;
       lastErr = e;
       resetBase();
-      await sleep(800 * (attempt + 1));
+      if (attempt + 1 < attempts) await sleep(800 * (attempt + 1));
     }
   }
   throw lastErr;
@@ -118,7 +119,7 @@ export const api = {
     if (!res.ok) throw new Error(data?.error || '上传失败');
     return data;
   },
-  /** 临时上传（torrent 用，不入文件树，任务创建后后端清理） */
+  /** 临时上传（torrent 用；创建任务时后端保存种子副本供历史重新下载） */
   uploadTmp: async (file: File): Promise<{ name: string }> => {
     const base = await getBase();
     const form = new FormData();
@@ -153,7 +154,7 @@ export const api = {
   ucDownload: (payload: {
     shareId: string; stoken: string; fid: string; shareFidToken: string;
     filename: string; size: number; ctoken: string; cookies: string; shareLink: string;
-    connections?: number;
+    connections?: number; parentFid?: string | null;
   }) => req<TaskItem>('POST', '/api/uc/download', payload),
 
   // 官方网盘分享：保留 UC 接口，其余平台仅由 Rust 请求各自官网。
@@ -173,6 +174,7 @@ export const api = {
           shareId: share.shareId, shareLink: share.shareLink,
           stoken: share.session.stoken, ctoken: share.session.ctoken, cookies: share.session.cookies,
           fid: file.fid, shareFidToken: file.share_fid_token, filename: file.name, size: file.size, connections,
+          parentFid: file.parent_id,
         })
       : req('POST', '/api/cloud/download', {
           platform: share.platform, shareId: share.shareId, shareLink: share.shareLink, session: share.session, file,

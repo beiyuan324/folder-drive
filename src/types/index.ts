@@ -100,6 +100,7 @@ export interface SettingsInfo {
   /** 切换存储目录的响应字段 */
   changed?: boolean;
   movedFiles?: number;
+  remainingCopies?: number;
 }
 
 /** 下载参数（后端持久化，应用到 gopeed） */

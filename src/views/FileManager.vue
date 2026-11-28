@@ -176,14 +176,14 @@ function confirmDelete(node: FileNode) {
   dialog.warning({
     title: '删除确认',
     content: node.is_dir
-      ? `将删除目录「${node.name}」及其全部内容，可到系统回收站恢复。`
-      : `将删除文件「${node.name}」，可到系统回收站恢复。`,
+      ? `将删除目录「${node.name}」及其全部内容，优先移入回收站，失败时永久删除。`
+      : `将删除文件「${node.name}」，优先移入回收站，失败时永久删除。`,
     positiveText: '删除',
     negativeText: '取消',
     onPositiveClick: async () => {
       try {
         await files.remove(node.id);
-        message.success('已删除（可到回收站恢复）');
+        message.success('已删除');
       } catch (e) {
         message.error((e as Error).message || '删除失败');
       }
@@ -255,14 +255,17 @@ function onModalDrop(e: DragEvent) {
     });
   }
 }
-function onModalFileChange(e: Event) {
+async function onModalFileChange(e: Event) {
   const input = e.target as HTMLInputElement;
-  if (input.files?.length) {
-    files.upload(Array.from(input.files)).then(() => {
-      message.success(`已上传 ${input.files!.length} 个文件`);
-      files.showUpload = false;
-    });
-    input.value = '';
+  const selected = Array.from(input.files || []);
+  input.value = '';
+  if (!selected.length) return;
+  try {
+    await files.upload(selected);
+    message.success(`已上传 ${selected.length} 个文件`);
+    files.showUpload = false;
+  } catch (e) {
+    message.error((e as Error).message || '上传失败');
   }
 }
 

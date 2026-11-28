@@ -97,6 +97,22 @@ pub fn resolve_path(raw: &str) -> PathBuf {
     }
 }
 
+/// 解析实际路径，同时去除 Windows verbatim 前缀，保持数据库路径格式一致。
+pub fn canonical_path(path: &Path) -> std::io::Result<PathBuf> {
+    let path = std::fs::canonicalize(path)?;
+    #[cfg(windows)]
+    {
+        let text = path.to_string_lossy();
+        if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+            return Ok(PathBuf::from(format!(r"\\{unc}")));
+        }
+        if let Some(local) = text.strip_prefix(r"\\?\") {
+            return Ok(PathBuf::from(local));
+        }
+    }
+    Ok(path)
+}
+
 /// 判断 target 是否位于 root 内（大小写不敏感，Windows 语义）。
 /// 返回 target 相对 root 的后缀（target==root 时为 ""）。
 pub fn relative_suffix(root: &str, target: &str) -> Option<String> {

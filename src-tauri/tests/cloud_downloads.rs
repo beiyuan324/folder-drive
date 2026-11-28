@@ -370,7 +370,7 @@ impl TestApp {
         for _ in 0..150 {
             self.state
                 .tasks
-                .sync_from_gopeed(self.state.gopeed.list_tasks().await.unwrap())
+                .sync_from_gopeed()
                 .await
                 .unwrap();
             let task = self.state.tasks.get(id).unwrap().unwrap();
