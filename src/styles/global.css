@@ -41,6 +41,10 @@
   --hover: rgba(0, 0, 0, 0.035);
   --selection: #ecfdf5;
   --success: #248a3d;
+  --warning: #b77900;
+  --danger: #d93036;
+  --info: #007aff;
+  --window-close-hover: #c42b1c;
   --zinc-50: #fafafa;
   --zinc-100: #f4f4f5;
   --zinc-200: #e4e4e7;
@@ -65,6 +69,9 @@
   --selection: #14392d;
   --grid-item-border: rgba(255, 255, 255, 0.06);
   --success: #59cf72;
+  --warning: #f5be4f;
+  --danger: #ff6961;
+  --info: #409cff;
   --zinc-50: #18181b;
   --zinc-100: #222226;
   --zinc-200: #333338;
@@ -145,6 +152,11 @@ button:focus-visible,
 .empty-box {
   padding: 64px 16px;
 }
+.loading-box {
+  display: flex;
+  justify-content: center;
+  padding: 32px 0;
+}
 .n-modal.n-card {
   max-width: calc(100vw - 32px) !important;
 }
@@ -154,6 +166,22 @@ button:focus-visible,
 .n-table td,
 .n-table th {
   overflow-wrap: anywhere;
+}
+.n-table.data-table {
+  background: transparent;
+}
+.n-table.data-table th {
+  background: transparent;
+  border-bottom: 1px solid var(--line);
+  color: var(--zinc-500);
+  font-weight: 550;
+  padding: 10px 12px;
+}
+.n-table.data-table tr {
+  transition: background 0.15s ease;
+}
+.n-table.data-table tr:not(.row-checked):hover td {
+  background: var(--hover);
 }
 
 @media (max-width: 680px) {

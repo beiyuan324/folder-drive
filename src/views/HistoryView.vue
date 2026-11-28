@@ -121,7 +121,7 @@ function clearAll() {
         class="empty-box"
       />
 
-      <n-table v-else size="small" :bordered="false" class="history-table">
+      <n-table v-else size="small" :bordered="false" class="data-table history-table">
         <thead>
           <tr>
             <th>文件名</th>
@@ -198,29 +198,8 @@ function clearAll() {
   gap: 12px;
   margin-bottom: 16px;
 }
-.history-table {
-  background: transparent !important;
-}
-.history-table :deep(th) {
-  background: transparent !important;
-  border-bottom: 1px solid var(--line) !important;
-  color: var(--zinc-500) !important;
-  font-weight: 550 !important;
-  padding: 10px 12px !important;
-}
-.history-table :deep(tr) {
-  transition: background 0.15s ease;
-}
-.history-table :deep(tr:hover td) {
-  background: var(--hover) !important;
-}
 .history-search {
   max-width: 320px;
-}
-.loading-box {
-  display: flex;
-  justify-content: center;
-  padding: 36px 0;
 }
 .history-table :deep(td) {
   padding: 10px 12px;
@@ -253,7 +232,7 @@ function clearAll() {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11.5px;
-  color: #ef4444;
+  color: var(--danger);
 }
 @media (max-width: 680px) {
   .history-table :deep(th:nth-child(2)),

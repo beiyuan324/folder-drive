@@ -39,5 +39,5 @@
 - [x] **Batch 4**：任务调度拆分与解耦（`backend/tasks/{mod,store,sync}.rs`，`updater.rs` & `gopeed.rs`；15 个 lib 测试 + 1 个替换测试 + 12 个 cloud 集成测试全部通过）
 - [x] **Batch 5**：HTTP 路由薄层拆分（`backend/routes/*`）+ `tests/http_api.rs`（16 个 lib 测试 + 1 个替换测试 + 3 个 `http_api` 测试 + 12 个 cloud 测试全部通过）
 - [x] **Batch 6**：前端核心层归一与领域逻辑抽取（`types` / `constants` / `utils` / `services/desktop` / `api` / `domain` / `composables` + `frontend-domain.test.mjs`；`vue-tsc` 通过、`npm test` 8/8 通过、`vite build` 4256 模块构建成功）
-- [ ] **Batch 7**：前端设计系统归一与巨型视图拆分（`styles/tokens.ts` + `components/files/*` + `components/downloads/*` + 补全错误反馈）
+- [x] **Batch 7**：前端设计系统归一与巨型视图拆分（`styles/tokens.ts` + `components/files/*` + `components/downloads/*` + 补全上传/操作错误反馈；`vue-tsc` 通过、`npm test` 8/8 通过、`vite build` 4277 模块构建成功）
 - [ ] **Batch 8**：自动化架构守护（`scripts/arch-check.mjs` + 自测）+ CI 接入 + 全量终审

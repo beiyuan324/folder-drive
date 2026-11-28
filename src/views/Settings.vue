@@ -30,6 +30,11 @@ import {
 import { useSettingsStore } from '@/stores/settings';
 import { api, getBase } from '@/api';
 import { useClipboard } from '@/composables/useClipboard';
+import {
+  BACKEND_DEFAULTS,
+  DEFAULT_DOWNLOAD_CONFIG,
+  DOWNLOAD_CONFIG_LIMITS,
+} from '@/constants';
 import { pickDirectory } from '@/services/desktop';
 import { normalizePath } from '@/utils/format';
 import type { HealthInfo, ThemeMode } from '@/types';
@@ -93,9 +98,9 @@ function resetStorageDir() {
 }
 
 // 下载参数（本地编辑，保存后提交后端）
-const dlUc = ref(300);
-const dlHttp = ref(0);
-const dlMaxRunning = ref(3);
+const dlUc = ref(DEFAULT_DOWNLOAD_CONFIG.ucConnections);
+const dlHttp = ref(DEFAULT_DOWNLOAD_CONFIG.httpConnections);
+const dlMaxRunning = ref(DEFAULT_DOWNLOAD_CONFIG.maxRunning);
 const savingDl = ref(false);
 
 async function refreshAll() {
@@ -255,7 +260,7 @@ onActivated(refreshAll);
                 <n-tag :type="health?.ok ? 'success' : 'error'" size="small" :bordered="false">
                   {{ health?.ok ? '运行中' : '不可用' }}
                 </n-tag>
-                <span class="mono inline-mono">{{ base || '127.0.0.1:17210' }}</span>
+                <span class="mono inline-mono">{{ base || `127.0.0.1:${BACKEND_DEFAULTS.port}` }}</span>
               </div>
             </n-descriptions-item>
             <n-descriptions-item label="下载引擎">
@@ -282,8 +287,8 @@ onActivated(refreshAll);
             <div class="dl-input-wrapper">
               <n-input-number
                 v-model:value="dlUc"
-                :min="1"
-                :max="1000"
+                :min="DOWNLOAD_CONFIG_LIMITS.ucConnections.min"
+                :max="DOWNLOAD_CONFIG_LIMITS.ucConnections.max"
                 :step="50"
                 class="dl-input"
                 :input-props="{ 'aria-label': 'UC 连接数' }"
@@ -297,8 +302,8 @@ onActivated(refreshAll);
               <n-input-number
                 v-model:value="dlHttp"
                 :input-props="{ 'aria-label': '直链连接数' }"
-                :min="0"
-                :max="1000"
+                :min="DOWNLOAD_CONFIG_LIMITS.httpConnections.min"
+                :max="DOWNLOAD_CONFIG_LIMITS.httpConnections.max"
                 :step="20"
                 class="dl-input"
               />
@@ -308,7 +313,13 @@ onActivated(refreshAll);
           <div class="dl-row">
             <span class="dl-name">同时下载</span>
             <div class="dl-input-wrapper">
-              <n-input-number v-model:value="dlMaxRunning" :input-props="{ 'aria-label': '同时下载任务数' }" :min="1" :max="10" class="dl-input" />
+              <n-input-number
+                v-model:value="dlMaxRunning"
+                :input-props="{ 'aria-label': '同时下载任务数' }"
+                :min="DOWNLOAD_CONFIG_LIMITS.maxRunning.min"
+                :max="DOWNLOAD_CONFIG_LIMITS.maxRunning.max"
+                class="dl-input"
+              />
               <span class="unit-label">个任务</span>
             </div>
           </div>

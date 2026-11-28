@@ -101,7 +101,7 @@ onUnmounted(() => {
   outline-offset: -2px;
 }
 .window-controls .window-close:hover {
-  background: #c42b1c;
+  background: var(--window-close-hover);
   color: #ffffff;
 }
 </style>

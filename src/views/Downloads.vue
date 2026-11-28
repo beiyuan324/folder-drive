@@ -1,50 +1,19 @@
 <script setup lang="ts">
-import { onActivated, ref, computed } from 'vue';
+import { computed, onActivated, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { useMessage, useDialog } from 'naive-ui';
+import { NButton, NEmpty, NIcon, NSpin, useDialog, useMessage } from 'naive-ui';
 import {
-  NButton,
-  NIcon,
-  NInput,
-  NModal,
-  NProgress,
-  NTag,
-  NEmpty,
-  NSpin,
-  NRadioGroup,
-  NRadioButton,
-  NSpace,
-  NTooltip,
-} from 'naive-ui';
-import {
-  PhLink as LinkIcon,
-  PhMagnet as MagnetIcon,
-  PhMagnetStraight as TorrentIcon,
-  PhPlay as PlayIcon,
-  PhPause as PauseIcon,
-  PhTrash as TrashIcon,
-  PhPlus as PlusIcon,
-  PhCheckCircle as CheckIcon,
-  PhWarningCircle as WarnIcon,
-  PhClockClockwise as ClockIcon,
-  PhKey as KeyIcon,
-  PhHourglass as HourglassIcon,
   PhArrowDown as ArrowDownIcon,
+  PhPlus as PlusIcon,
+  PhTrash as TrashIcon,
 } from '@phosphor-icons/vue';
 import { useTasksStore } from '@/stores/tasks';
 import { useSettingsStore } from '@/stores/settings';
 import { api } from '@/api';
-import {
-  TASK_STATUS_META,
-  getTaskDownloadedBytes,
-  getTaskEta,
-  getTaskRemainingText,
-  getTaskTitle,
-  getTaskTotalBytes,
-  isTaskActive,
-  isTaskFinishing,
-} from '@/domain/tasks';
-import { formatSize, formatSpeed } from '@/utils/format';
+import { isTaskActive } from '@/domain/tasks';
+import { formatSpeed, getErrorMessage } from '@/utils/format';
+import CreateTaskModal from '@/components/downloads/CreateTaskModal.vue';
+import DownloadTaskCard from '@/components/downloads/DownloadTaskCard.vue';
 import type { TaskFilterTab, TaskItem, TaskSource } from '@/types';
 
 const router = useRouter();
@@ -53,8 +22,7 @@ const settings = useSettingsStore();
 const message = useMessage();
 const dialog = useDialog();
 
-type FilterTab = TaskFilterTab;
-const currentTab = ref<FilterTab>('all');
+const currentTab = ref<TaskFilterTab>('all');
 const totalSpeed = computed(() =>
   tasks.tasks.filter((t) => t.status === 'running').reduce((sum, t) => sum + t.speed, 0),
 );
@@ -82,7 +50,7 @@ function goToSettings() {
   router.push('/settings');
 }
 
-async function clearCompleted() {
+function clearCompleted() {
   const list = doneTasks.value;
   if (!list.length) return;
   dialog.warning({
@@ -91,15 +59,18 @@ async function clearCompleted() {
     positiveText: '清空',
     negativeText: '取消',
     onPositiveClick: async () => {
-      for (const t of list) {
-        await tasks.remove(t.id, false);
+      try {
+        for (const t of list) {
+          await tasks.remove(t.id, false);
+        }
+        message.success('已清空完成任务');
+      } catch (e) {
+        message.error(getErrorMessage(e, '清空任务失败'));
       }
-      message.success('已清空完成任务');
     },
   });
 }
 
-// 下载完成通知（WebView 系统通知）
 function requestNotifyPermission() {
   try {
     if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
@@ -109,44 +80,37 @@ function requestNotifyPermission() {
     /* 非浏览器环境忽略 */
   }
 }
+
 const showNew = ref(false);
-const source = ref<TaskSource>('url');
-const url = ref('');
-const torrentFile = ref<File | null>(null);
 const creating = ref(false);
 
-async function confirmCreate() {
-  let file: File | null = null;
-  if (source.value === 'url' || source.value === 'magnet') {
-    if (!url.value.trim()) return message.warning('请输入下载链接');
-  } else {
-    file = torrentFile.value;
-  }
-  if (!file && source.value === 'torrent') return message.warning('请选择 torrent 文件');
+async function createTask(payload: { source: TaskSource; url: string; file: File | null }) {
   creating.value = true;
   try {
-    if (source.value === 'torrent' && file) {
-      const tmp = await api.uploadTmp(file);
+    if (payload.source === 'torrent' && payload.file) {
+      const tmp = await api.uploadTmp(payload.file);
       await tasks.create({ source: 'torrent', torrentName: tmp.name });
     } else {
       const connections =
-        source.value === 'url' ? settings.downloadConfig.httpConnections : undefined;
-      await tasks.create({ source: source.value, url: url.value.trim(), connections });
+        payload.source === 'url' ? settings.downloadConfig.httpConnections : undefined;
+      await tasks.create({ source: payload.source, url: payload.url, connections });
     }
     message.success('任务已创建');
     showNew.value = false;
-    url.value = '';
-    torrentFile.value = null;
   } catch (e) {
-    message.error((e as Error).message);
+    message.error(getErrorMessage(e, '创建下载失败'));
   } finally {
     creating.value = false;
   }
 }
 
 async function togglePause(t: TaskItem) {
-  if (t.status === 'running' || t.status === 'queued') await tasks.pause(t.id);
-  else if (t.status === 'paused') await tasks.resume(t.id);
+  try {
+    if (t.status === 'running' || t.status === 'queued') await tasks.pause(t.id);
+    else if (t.status === 'paused') await tasks.resume(t.id);
+  } catch (e) {
+    message.error(getErrorMessage(e, '操作失败'));
+  }
 }
 
 function confirmDelete(t: TaskItem) {
@@ -159,30 +123,15 @@ function confirmDelete(t: TaskItem) {
     positiveText: '删除',
     negativeText: '取消',
     onPositiveClick: async () => {
-      await tasks.remove(t.id, false);
-      message.success('已删除');
+      try {
+        await tasks.remove(t.id, false);
+        message.success('已删除');
+      } catch (e) {
+        message.error(getErrorMessage(e, '删除任务失败'));
+      }
     },
   });
 }
-
-const statusMeta: Record<
-  string,
-  { label: string; type: 'info' | 'success' | 'warning' | 'error' | 'default'; icon: any }
-> = {
-  queued: { label: TASK_STATUS_META.queued.label, type: TASK_STATUS_META.queued.tagType, icon: ClockIcon },
-  running: { label: TASK_STATUS_META.running.label, type: TASK_STATUS_META.running.tagType, icon: ArrowDownIcon },
-  paused: { label: TASK_STATUS_META.paused.label, type: TASK_STATUS_META.paused.tagType, icon: PauseIcon },
-  done: { label: TASK_STATUS_META.done.label, type: TASK_STATUS_META.done.tagType, icon: CheckIcon },
-  error: { label: TASK_STATUS_META.error.label, type: TASK_STATUS_META.error.tagType, icon: WarnIcon },
-  cookie_expired: { label: TASK_STATUS_META.cookie_expired.label, type: TASK_STATUS_META.cookie_expired.tagType, icon: KeyIcon },
-};
-
-const taskTitle = getTaskTitle;
-const taskTotal = getTaskTotalBytes;
-const downloadedBytes = getTaskDownloadedBytes;
-const isFinishing = isTaskFinishing;
-const taskRemaining = getTaskRemainingText;
-const taskEta = getTaskEta;
 
 onActivated(requestNotifyPermission);
 </script>
@@ -192,7 +141,12 @@ onActivated(requestNotifyPermission);
     <div class="page-head">
       <h1 class="page-title">离线下载</h1>
       <div class="page-actions">
-        <span v-if="runningTasks.length" class="transfer-speed tabular-nums" aria-label="总下载速度" title="总下载速度">
+        <span
+          v-if="runningTasks.length"
+          class="transfer-speed tabular-nums"
+          aria-label="总下载速度"
+          title="总下载速度"
+        >
           {{ totalSpeed ? formatSpeed(totalSpeed) : '0 KB/s' }}
         </span>
         <n-button type="primary" @click="showNew = true">
@@ -259,196 +213,23 @@ onActivated(requestNotifyPermission);
                   : '暂无异常任务'
           "
         >
-          <template #icon
-            ><n-icon :component="ArrowDownIcon" size="48" color="var(--zinc-300)"
-          /></template>
+          <template #icon><n-icon :component="ArrowDownIcon" size="48" color="var(--zinc-300)" /></template>
         </n-empty>
       </div>
 
       <div v-else class="task-list">
-        <div v-for="t in filteredTasks" :key="t.id" class="task-item">
-          <div class="task-icon" :class="`icon-${t.status}`">
-            <n-icon
-              :component="statusMeta[t.status]?.icon || ClockIcon"
-              size="20"
-              :color="
-                t.status === 'done'
-                  ? 'var(--success)'
-                  : t.status === 'error'
-                    ? '#ef4444'
-                    : t.status === 'cookie_expired'
-                      ? '#f59e0b'
-                      : undefined
-              "
-            />
-          </div>
-          <div class="task-main">
-            <div class="task-name" :title="t.source_url || `任务 #${t.id}`">
-              {{ taskTitle(t) }}
-            </div>
-
-            <!-- 详细状态与速度信息 -->
-            <div class="task-sub">
-              <n-tag size="small" :type="statusMeta[t.status]?.type" :bordered="false">
-                {{ statusMeta[t.status]?.label || t.status }}
-              </n-tag>
-              <span v-if="t.status === 'running' && isFinishing(t)" class="task-finishing">
-                <n-icon :component="HourglassIcon" size="13" />
-                正在合并收尾 · 剩余约 {{ taskRemaining(t) }}
-              </span>
-              <span v-else-if="t.status === 'running'" class="task-speed-box">
-                <span class="task-speed tabular-nums">{{ formatSpeed(t.speed) }}</span>
-                <span v-if="taskEta(t)" class="task-eta tabular-nums">· 约剩 {{ taskEta(t) }}</span>
-              </span>
-            </div>
-
-            <!-- Cookie 失效特别引导条 -->
-            <div v-if="t.status === 'cookie_expired'" class="cookie-expired-banner">
-              <div class="cookie-banner-text">
-                <n-icon :component="KeyIcon" size="15" color="#d97706" />
-                <span>UC 登录已失效</span>
-              </div>
-              <n-button size="tiny" type="warning" secondary @click="goToSettings"
-                >更新凭据</n-button
-              >
-            </div>
-
-            <!-- 进度条与数值 -->
-            <template v-if="t.status !== 'done'">
-              <div class="progress-info-row">
-                <span class="progress-pct tabular-nums">{{ t.progress.toFixed(1) }}%</span>
-                <span v-if="taskTotal(t) > 0" class="progress-bytes tabular-nums">
-                  {{ formatSize(downloadedBytes(t)) }} / {{ formatSize(taskTotal(t)) }}
-                </span>
-              </div>
-              <n-progress
-                :percentage="t.progress"
-                :show-indicator="false"
-                :height="5"
-                :border-radius="3"
-                class="task-progress"
-                :status="
-                  t.status === 'error'
-                    ? 'error'
-                    : t.status === 'cookie_expired'
-                      ? 'warning'
-                      : 'default'
-                "
-              />
-            </template>
-            <div v-else-if="taskTotal(t) > 0" class="done-size tabular-nums">
-              {{ formatSize(taskTotal(t)) }}
-            </div>
-          </div>
-
-          <div class="task-actions">
-            <n-tooltip trigger="hover">
-              <template #trigger>
-                <n-button
-                  size="small"
-                  quaternary
-                  circle
-                  :disabled="
-                    t.status === 'done' || t.status === 'error' || t.status === 'cookie_expired'
-                  "
-                  @click="togglePause(t)"
-                  :aria-label="t.status === 'paused' ? '继续下载' : '暂停下载'"
-                >
-                  <template #icon>
-                    <n-icon :component="t.status === 'paused' ? PlayIcon : PauseIcon" />
-                  </template>
-                </n-button>
-              </template>
-              {{ t.status === 'paused' ? '继续下载' : '暂停下载' }}
-            </n-tooltip>
-            <n-tooltip trigger="hover">
-              <template #trigger>
-                <n-button
-                  size="small"
-                  quaternary
-                  circle
-                  type="error"
-                  @click="confirmDelete(t)"
-                  aria-label="删除任务"
-                >
-                  <template #icon><n-icon :component="TrashIcon" /></template>
-                </n-button>
-              </template>
-              删除任务记录
-            </n-tooltip>
-          </div>
-        </div>
+        <download-task-card
+          v-for="t in filteredTasks"
+          :key="t.id"
+          :task="t"
+          @toggle-pause="togglePause"
+          @delete="confirmDelete"
+          @go-settings="goToSettings"
+        />
       </div>
     </n-spin>
 
-    <!-- 新建任务弹窗 -->
-    <n-modal
-      v-model:show="showNew"
-      preset="card"
-      title="新建任务"
-      :style="{ width: '520px' }"
-    >
-      <div class="source-segmented">
-        <n-radio-group v-model:value="source" size="medium" class="source-group">
-          <n-radio-button value="url">
-            <n-icon :component="LinkIcon" /><span>普通链接</span>
-          </n-radio-button>
-          <n-radio-button value="magnet">
-            <n-icon :component="MagnetIcon" /><span>磁力链接</span>
-          </n-radio-button>
-          <n-radio-button value="torrent">
-            <n-icon :component="TorrentIcon" /><span>种子文件</span>
-          </n-radio-button>
-        </n-radio-group>
-      </div>
-
-      <template v-if="source === 'url' || source === 'magnet'">
-        <n-input
-          v-model:value="url"
-          :placeholder="
-            source === 'url'
-              ? '粘贴 HTTP / HTTPS 下载链接'
-              : '粘贴 magnet: 磁力链接'
-          "
-          class="source-input"
-          :input-props="{ 'aria-label': source === 'url' ? '下载链接' : '磁力链接' }"
-          autofocus
-          @keydown.enter="confirmCreate"
-        />
-      </template>
-
-      <template v-else>
-        <label class="torrent-picker" :class="{ active: torrentFile }">
-          <input
-            type="file"
-            aria-label="选择种子文件"
-            accept=".torrent"
-            class="torrent-input"
-            @change="
-              (e: Event) => (torrentFile = (e.target as HTMLInputElement).files?.[0] || null)
-            "
-          />
-          <template v-if="torrentFile">
-            <div class="torrent-selected">
-              <n-icon :component="TorrentIcon" size="32" color="var(--accent)" />
-              <span class="torrent-name">{{ torrentFile.name }}</span>
-              <span class="torrent-size tabular-nums">{{ formatSize(torrentFile.size) }}</span>
-            </div>
-          </template>
-          <template v-else>
-            <n-icon :component="TorrentIcon" size="32" />
-            <span class="torrent-hint">选择种子文件</span>
-          </template>
-        </label>
-      </template>
-
-      <template #footer>
-        <n-space justify="end">
-          <n-button @click="showNew = false">取消</n-button>
-          <n-button type="primary" :loading="creating" @click="confirmCreate">创建下载</n-button>
-        </n-space>
-      </template>
-    </n-modal>
+    <create-task-modal v-model:show="showNew" :creating="creating" @submit="createTask" />
   </div>
 </template>
 
@@ -511,202 +292,6 @@ onActivated(requestNotifyPermission);
   display: flex;
   flex-direction: column;
 }
-.task-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-  padding: 20px 0;
-  border-bottom: 1px solid var(--line);
-}
-.task-icon {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 8px;
-  background: var(--zinc-100);
-  color: var(--zinc-500);
-  margin-top: 2px;
-  border: 1px solid var(--zinc-200);
-}
-.task-icon.icon-running {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 25%, transparent);
-  color: var(--accent);
-}
-.task-icon.icon-done {
-  background: color-mix(in srgb, var(--success) 8%, transparent);
-  border-color: color-mix(in srgb, var(--success) 15%, transparent);
-}
-.task-icon.icon-error {
-  background: rgba(239, 68, 68, 0.1);
-  border-color: rgba(239, 68, 68, 0.2);
-}
-.task-icon.icon-cookie_expired {
-  background: rgba(245, 158, 11, 0.12);
-  border-color: rgba(245, 158, 11, 0.25);
-}
-.task-main {
-  flex: 1;
-  min-width: 0;
-}
-.task-name {
-  font-size: 14px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.task-sub {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--zinc-500);
-  flex-wrap: wrap;
-}
-.task-speed-box {
-  display: inline-flex;
-  align-items: center;
-  color: var(--accent);
-  font-weight: 500;
-}
-.task-speed {
-  font-weight: 600;
-}
-.task-eta {
-  color: var(--zinc-500);
-  font-weight: 400;
-  margin-left: 4px;
-}
-.task-finishing {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--accent);
-  font-weight: 500;
-}
-.cookie-expired-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 8px;
-  padding: 8px 12px;
-  background: color-mix(in srgb, #f59e0b 10%, transparent);
-  border: 1px solid color-mix(in srgb, #f59e0b 25%, transparent);
-  border-radius: var(--radius-control);
-  font-size: 12.5px;
-  color: #d97706;
-}
-.cookie-banner-text {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.progress-info-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 10px;
-  font-size: 12px;
-}
-.progress-pct {
-  font-weight: 600;
-  color: var(--accent);
-}
-.progress-bytes {
-  color: var(--zinc-500);
-}
-.task-progress {
-  margin-top: 4px;
-}
-.done-size {
-  margin-top: 8px;
-  font-size: 12px;
-  color: var(--zinc-500);
-}
-.task-actions {
-  display: flex;
-  gap: 4px;
-  flex-shrink: 0;
-  align-items: center;
-}
-.source-segmented {
-  margin-bottom: 16px;
-}
-.source-group {
-  width: 100%;
-  display: flex;
-}
-.source-group :deep(.n-radio-button) {
-  flex: 1;
-  text-align: center;
-}
-.source-group :deep(.n-radio__label) {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-.source-input {
-  margin-bottom: 8px;
-}
-.torrent-picker {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 32px 20px;
-  border: 2px dashed var(--zinc-300);
-  border-radius: var(--radius-panel);
-  background: var(--zinc-100);
-  color: var(--zinc-500);
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-.torrent-picker:hover,
-.torrent-picker.active {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 5%, var(--zinc-100));
-  color: var(--accent);
-}
-.torrent-selected {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-}
-.torrent-name {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--zinc-900);
-}
-.torrent-size {
-  font-size: 12px;
-  color: var(--zinc-500);
-}
-.torrent-hint {
-  font-size: 13px;
-}
-.torrent-input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
-}
-.torrent-picker:focus-within {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
 @media (max-width: 680px) {
   .page-actions {
     gap: 12px;
@@ -714,25 +299,6 @@ onActivated(requestNotifyPermission);
   .filter-tab {
     padding: 6px 8px;
     white-space: nowrap;
-    font-size: 12px;
-  }
-  .task-item {
-    gap: 10px;
-    padding: 18px 0;
-  }
-  .task-icon {
-    width: 32px;
-    height: 32px;
-  }
-  .task-actions {
-    gap: 0;
-    flex-direction: column;
-  }
-  .cookie-expired-banner {
-    flex-wrap: wrap;
-  }
-  .source-group :deep(.n-radio-button) {
-    padding: 0 6px;
     font-size: 12px;
   }
 }

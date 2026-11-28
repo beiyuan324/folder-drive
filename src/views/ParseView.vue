@@ -300,7 +300,7 @@ function clearAll() {
         <n-spin size="small" />
       </div>
       <n-empty v-else-if="currentFiles.length === 0" description="此目录为空" class="empty-box" />
-      <n-table v-else size="small" :bordered="false" class="uc-table">
+      <n-table v-else size="small" :bordered="false" class="data-table uc-table">
         <thead>
           <tr>
             <th style="width: 44px; text-align: center">
@@ -390,22 +390,6 @@ function clearAll() {
   gap: 14px;
   background: transparent;
 }
-.uc-table {
-  background: transparent !important;
-}
-.uc-table :deep(th) {
-  background: transparent !important;
-  border-bottom: 1px solid var(--line) !important;
-  color: var(--zinc-500) !important;
-  font-weight: 550 !important;
-  padding: 10px 12px !important;
-}
-.uc-table :deep(tr) {
-  transition: background 0.15s ease;
-}
-.uc-table :deep(tr:not(.row-checked):hover td) {
-  background: var(--hover) !important;
-}
 .parse-actions {
   margin-top: 2px;
 }
@@ -454,11 +438,6 @@ function clearAll() {
 .crumb-current {
   color: var(--zinc-500);
   font-weight: 500;
-}
-.loading-box {
-  display: flex;
-  justify-content: center;
-  padding: 30px 0;
 }
 .file-cell {
   width: 100%;

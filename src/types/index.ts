@@ -162,6 +162,7 @@ export interface MoveTreeOption {
   label: string;
   key: number | 'root';
   children: MoveTreeOption[];
+  [key: string]: unknown;
 }
 
 export interface HealthInfo {
