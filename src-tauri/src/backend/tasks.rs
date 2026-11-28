@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
 
 use super::cloud::uc;
@@ -17,8 +17,8 @@ use super::gopeed::{GopeedEvent, GopeedManager};
 use super::models::{DownloadConfigDto, TaskDto};
 use super::settings::{self, DownloadConfigPatch};
 use super::util::{
-    basename_of, json_i64, json_u64, json_value_string, move_path, norm_path, now_iso, now_ms,
-    random_u64, relative_suffix, replace_windows_reserved_chars, unique_path,
+    basename_of, json_i64, json_u64, json_value_string, norm_path, now_iso, now_ms, random_u64,
+    relative_suffix,
 };
 
 #[derive(Debug, Clone)]
@@ -267,6 +267,65 @@ impl TaskService {
             |_r| Ok(1i64),
         )
         .is_ok()
+    }
+
+    pub fn unfinished_engine_task_count(&self) -> ApiResult<i64> {
+        let db = self.db.lock().unwrap();
+        db.query_row(
+            "SELECT COUNT(*) FROM tasks WHERE gopeed_id != '' AND status NOT IN ('done','replaced')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(ApiError::from_db)
+    }
+
+    pub fn migrate_task_paths_in_tx(
+        &self,
+        tx: &Transaction<'_>,
+        old_root: &str,
+        to: &Path,
+    ) -> ApiResult<()> {
+        let task_paths = {
+            let mut stmt = tx
+                .prepare("SELECT id, target_dir, source_url FROM tasks")
+                .map_err(ApiError::from_db)?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })
+                .map_err(ApiError::from_db)?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(ApiError::from_db)?
+        };
+        for (id, path, source_url) in task_paths {
+            if let Some(relative) = relative_suffix(old_root, &path) {
+                tx.execute(
+                    "UPDATE tasks SET target_dir = ?1 WHERE id = ?2",
+                    params![norm_path(&to.join(relative)), id],
+                )
+                .map_err(ApiError::from_db)?;
+            }
+            if source_url.starts_with("file:") {
+                let source = url::Url::parse(&source_url)
+                    .ok()
+                    .and_then(|url| url.to_file_path().ok())
+                    .ok_or_else(|| ApiError::bad_request("任务中的本地种子路径不合法"))?;
+                if let Some(relative) = relative_suffix(old_root, &norm_path(&source)) {
+                    let next = url::Url::from_file_path(to.join(relative))
+                        .map_err(|_| ApiError::bad_request("迁移后的种子路径不合法"))?;
+                    tx.execute(
+                        "UPDATE tasks SET source_url = ?1 WHERE id = ?2",
+                        params![next.as_str(), id],
+                    )
+                    .map_err(ApiError::from_db)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn list(&self) -> ApiResult<Vec<TaskDto>> {
@@ -643,7 +702,12 @@ impl TaskService {
             }
             if status == "done" && row.status != "done" {
                 let name = g.get("name").and_then(Value::as_str).unwrap_or("离线任务");
-                if let Err(err) = self.register_into_tree(row.id, name) {
+                let register_result = {
+                    let storage = self.storage.get();
+                    let db = self.db.lock().unwrap();
+                    files::register_completed_download(&db, &storage, row.id, &row.target_dir, name)
+                };
+                if let Err(err) = register_result {
                     let db = self.db.lock().unwrap();
                     let _ = db.execute(
                         "UPDATE tasks SET status = 'error', error = ?1, updated_at = ?2 WHERE id = ?3",
@@ -963,89 +1027,5 @@ impl TaskService {
             ],
         );
         false
-    }
-
-    /// 任务完成后把 target_dir 内容登记进文件树。
-    fn register_into_tree(&self, task_id: i64, task_name: &str) -> ApiResult<()> {
-        let row = self
-            .get_row(task_id)?
-            .ok_or_else(|| ApiError::internal("任务不存在"))?;
-        let target = PathBuf::from(&row.target_dir);
-        let files = files::collect_download_files(&target);
-        if files.is_empty() {
-            return Ok(());
-        }
-        let storage = self.storage.get();
-        let db = self.db.lock().unwrap();
-        let single = files.len() == 1
-            && norm_path(files[0].parent().unwrap_or_else(|| Path::new("."))) == row.target_dir;
-        if single {
-            let dest = unique_path(&storage.join(files[0].file_name().unwrap_or_default()));
-            move_path(&files[0], &dest).map_err(|e| ApiError::from_io(&e))?;
-            let root_id: Option<i64> = db
-                .query_row(
-                    "SELECT id FROM files WHERE path = ?1",
-                    [norm_path(&storage)],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(ApiError::from_db)?;
-            files::upsert_file_row(&db, &storage, root_id, &dest)?;
-        } else {
-            let mut clean_name = if task_name.is_empty() {
-                format!("任务-{task_id}")
-            } else {
-                replace_windows_reserved_chars(task_name)
-            };
-            if clean_name.is_empty() {
-                clean_name = format!("任务-{task_id}");
-            }
-            let final_dir = unique_dir(&db, &storage, &clean_name)?;
-            let ts = now_iso();
-            db.execute(
-                "INSERT INTO files (name, parent_id, is_dir, path, size, mime, created_at, updated_at)
-                 VALUES (?1, NULL, 1, ?2, 0, '', ?3, ?4)",
-                params![
-                    final_dir.file_name().unwrap_or_default().to_string_lossy().to_string(),
-                    norm_path(&final_dir),
-                    ts,
-                    ts
-                ],
-            )
-            .map_err(ApiError::from_db)?;
-            for source in files {
-                let Some(relative) = relative_suffix(&row.target_dir, &norm_path(&source)) else {
-                    continue;
-                };
-                let dest = final_dir.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
-                if let Some(parent) = dest.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| ApiError::from_io(&e))?;
-                }
-                move_path(&source, &dest).map_err(|e| ApiError::from_io(&e))?;
-                files::upsert_file_row(&db, &storage, None, &dest)?;
-            }
-        }
-        let _ = std::fs::remove_dir_all(&target);
-        Ok(())
-    }
-}
-
-fn unique_dir(db: &Connection, storage: &Path, name: &str) -> ApiResult<PathBuf> {
-    let mut candidate = storage.join(name);
-    let mut i = 1;
-    loop {
-        let path = norm_path(&candidate);
-        let exists: bool = db
-            .query_row("SELECT 1 FROM files WHERE path = ?1", [&path], |_r| {
-                Ok(true)
-            })
-            .optional()
-            .map_err(ApiError::from_db)?
-            .unwrap_or(false);
-        if !exists && !candidate.exists() {
-            return Ok(candidate);
-        }
-        candidate = storage.join(format!("{name} ({i})"));
-        i += 1;
     }
 }

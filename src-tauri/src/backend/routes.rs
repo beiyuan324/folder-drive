@@ -26,8 +26,8 @@ use super::models::ParentRef;
 use super::settings::{self, DownloadConfigPatch};
 use super::tasks::CreateTaskParams;
 use super::util::{
-    basename_of, canonical_path, encode_uri_component, is_previewable, json_field_string, json_i64,
-    mime_of, norm_path, now_ms, random_hex, relative_suffix, resolve_path,
+    basename_of, encode_uri_component, is_previewable, json_field_string, json_i64, mime_of,
+    now_ms, random_hex,
 };
 use super::AppState;
 
@@ -282,76 +282,18 @@ async fn set_storage_dir(
         .and_then(|o| o.get("moveFiles"))
         .map(|v| v != &Value::Bool(false))
         .unwrap_or(true);
-    let guard = state
-        .update_gate
-        .begin_storage_change()
-        .map_err(|error| ApiError::with_kind(503, error, "storage_busy"))?;
-    let current = state.storage.get();
-    let target = if raw.is_empty() {
-        state.default_storage.clone()
-    } else {
-        resolve_path(&raw)
-    };
-    if norm_path(&target).eq_ignore_ascii_case(&norm_path(&current)) {
-        let mut payload = settings_payload(&state);
-        if let Some(obj) = payload.as_object_mut() {
-            obj.insert("changed".to_string(), json!(false));
-        }
-        return Ok(Json(payload));
-    }
 
-    let worker = state.clone();
-    let (changed, moved, remaining) = tokio::task::spawn_blocking(move || -> ApiResult<(bool, i64, usize)> {
-        let _guard = guard;
-        {
-            let db = worker.db.lock().unwrap();
-            let pending: i64 = db.query_row(
-                "SELECT COUNT(*) FROM tasks WHERE gopeed_id != '' AND status NOT IN ('done','replaced')",
-                [],
-                |row| row.get(0),
-            ).map_err(ApiError::from_db)?;
-            if pending > 0 {
-                return Err(ApiError::bad_request("请先完成或删除未完成的下载任务，再切换存储目录"));
-            }
-        }
-        std::fs::create_dir_all(&target).map_err(|e| ApiError::from_io(&e))?;
-        let current_real = canonical_path(&current).map_err(|e| ApiError::from_io(&e))?;
-        let target = canonical_path(&target).map_err(|e| ApiError::from_io(&e))?;
-        if current_real == target {
-            return Ok((false, 0, 0));
-        }
-        if move_files && (relative_suffix(&norm_path(&current_real), &norm_path(&target)).is_some()
-            || relative_suffix(&norm_path(&target), &norm_path(&current_real)).is_some())
-        {
-            return Err(ApiError::bad_request("新旧存储目录不能互相包含"));
-        }
-        let raw = if raw.is_empty() { raw } else { norm_path(&target) };
-        let probe = target.join(format!(".folder-drive-write-{}-{}", now_ms(), random_hex(8)));
-        let probe_file = std::fs::OpenOptions::new()
-            .write(true).create_new(true).open(&probe)
-            .map_err(|e| ApiError::from_io(&e))?;
-        drop(probe_file);
-        std::fs::remove_file(&probe).map_err(|e| ApiError::from_io(&e))?;
-        let result = if move_files {
-            files::move_storage_dir(&worker.db, &worker.storage, &current, &target, &raw)?
-        } else {
-            std::fs::create_dir_all(target.join("offline")).map_err(|e| ApiError::from_io(&e))?;
-            let mut db = worker.db.lock().unwrap();
-            let tx = db.transaction().map_err(ApiError::from_db)?;
-            tx.execute("DELETE FROM files", []).map_err(ApiError::from_db)?;
-            settings::set_storage_dir_in_tx(&tx, &raw)?;
-            tx.commit().map_err(ApiError::from_db)?;
-            worker.storage.set(target);
-            (0, 0)
-        };
-        Ok((true, result.0, result.1))
-    }).await.map_err(|error| ApiError::internal(format!("存储目录切换失败: {error}")))??;
-
+    let result = files::storage::switch_storage_dir(&state, raw, move_files).await?;
     let mut payload = settings_payload(&state);
     if let Some(obj) = payload.as_object_mut() {
-        obj.insert("changed".to_string(), json!(changed));
-        obj.insert("movedFiles".to_string(), json!(moved));
-        obj.insert("remainingCopies".to_string(), json!(remaining));
+        obj.insert("changed".to_string(), json!(result.changed));
+        if result.changed {
+            obj.insert("movedFiles".to_string(), json!(result.moved_files));
+            obj.insert(
+                "remainingCopies".to_string(),
+                json!(result.remaining_copies),
+            );
+        }
     }
     Ok(Json(payload))
 }
@@ -595,9 +537,9 @@ async fn patch_file(
         None
     };
     let storage = state.storage.get();
-    let db = state.db.lock().unwrap();
+    let mut db = state.db.lock().unwrap();
     Ok(Json(files::rename(
-        &db,
+        &mut db,
         &storage,
         id,
         RenamePatch { name, parent },
