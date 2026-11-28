@@ -182,16 +182,10 @@ pub async fn install_app_update(
         Ok(gate) => gate,
         Err(reason) => return Ok(InstallResult::Blocked { reason }),
     };
-    let active: i64 = backend
-        .db
-        .lock()
-        .map_err(|_| "数据库繁忙")?
-        .query_row(
-            "SELECT COUNT(*) FROM tasks WHERE status IN ('queued', 'running')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(|e| format!("无法确认任务状态：{e}"))?;
+    let active = backend
+        .tasks
+        .active_task_count()
+        .map_err(|e| format!("无法确认任务状态：{}", e.message))?;
     if active > 0 {
         return Ok(InstallResult::Blocked {
             reason: format!("仍有 {active} 个排队或运行中的下载任务，请完成或暂停后安装"),

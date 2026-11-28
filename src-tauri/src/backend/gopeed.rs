@@ -255,7 +255,7 @@ impl GopeedManager {
         Ok(())
     }
 
-    fn mark_exited(&self, code: Option<i32>) {
+    fn clear_runtime_state(&self) {
         {
             let mut inner = self.inner.lock().unwrap();
             inner.pid = None;
@@ -264,20 +264,19 @@ impl GopeedManager {
         if let Some(sink) = &self.pid_sink {
             *sink.lock().unwrap() = None;
         }
+    }
+
+    fn mark_exited(&self, code: Option<i32>) {
+        self.clear_runtime_state();
         let _ = self.events.send(GopeedEvent::Exited { code });
     }
 
     async fn child_exited(self: Arc<Self>, code: Option<i32>) {
         let should_restart = {
-            let mut inner = self.inner.lock().unwrap();
-            let stopping = inner.stopping;
-            inner.pid = None;
-            inner.base = None;
-            !stopping && inner.restarts < MAX_RESTARTS
+            let inner = self.inner.lock().unwrap();
+            !inner.stopping && inner.restarts < MAX_RESTARTS
         };
-        if let Some(sink) = &self.pid_sink {
-            *sink.lock().unwrap() = None;
-        }
+        self.clear_runtime_state();
         let _ = self.events.send(GopeedEvent::Exited { code });
         if should_restart {
             self.schedule_restart();
@@ -359,12 +358,7 @@ impl GopeedManager {
             terminate_pid(pid);
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
-        let mut inner = self.inner.lock().unwrap();
-        inner.pid = None;
-        inner.base = None;
-        if let Some(sink) = &self.pid_sink {
-            *sink.lock().unwrap() = None;
-        }
+        self.clear_runtime_state();
     }
 
     /// 安装更新必须等到子进程 wait 确认退出，不能只清空本地 pid。
@@ -512,4 +506,20 @@ impl GopeedManager {
 fn free_port() -> std::io::Result<u16> {
     let listener = std::net::TcpListener::bind((HOST, 0))?;
     Ok(listener.local_addr()?.port())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GopeedManager;
+
+    #[test]
+    fn maps_gopeed_statuses_consistently() {
+        assert_eq!(GopeedManager::map_status("ready"), "running");
+        assert_eq!(GopeedManager::map_status("running"), "running");
+        assert_eq!(GopeedManager::map_status("pause"), "paused");
+        assert_eq!(GopeedManager::map_status("wait"), "queued");
+        assert_eq!(GopeedManager::map_status("error"), "error");
+        assert_eq!(GopeedManager::map_status("done"), "done");
+        assert_eq!(GopeedManager::map_status("unknown"), "queued");
+    }
 }
