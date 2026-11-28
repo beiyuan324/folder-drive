@@ -33,8 +33,7 @@
 ## 任务池与批次状态
 
 - [x] **Batch 0**：隔离 Worktree 初始化、基线验证、修复 `tsconfig.json`、落盘架构文档 (`ARCHITECTURE_MAP.md` / `ADR.md` / `PROGRESS.md`)
-- [x] **Batch 1**：Rust 基础设施归一（`Paths` / `winutil` / `util` / `models` / `db::lock_db` / 纯 `crypto.rs` + 新 `settings.rs` + Clippy/fmt 清零；8 个 lib 测试 + 1 个替换测试 + 12 个 cloud 集成测试全部通过）
-- [ ] **Batch 2**：官方网盘模块归一与按平台拆分（`backend/cloud/*`，删除 `backend/uc.rs`）
+- [x] **Batch 2**：官方网盘模块归一与按平台拆分（`backend/cloud/*`，删除 `backend/uc.rs`；10 个 lib 测试 + 1 个替换测试 + 12 个 cloud 集成测试全部通过）
 - [ ] **Batch 3**：文件树与存储迁移收口（`backend/files/{mod,storage}.rs`，唯一拥有 `files` 表）
 - [ ] **Batch 4**：任务调度拆分与解耦（`backend/tasks/{mod,store,sync}.rs`，`updater.rs` & `gopeed.rs`）
 - [ ] **Batch 5**：HTTP 路由薄层拆分（`backend/routes/*`）+ `tests/http_api.rs` + **中期架构复审**

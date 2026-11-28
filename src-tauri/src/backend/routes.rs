@@ -4,7 +4,6 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{
@@ -20,7 +19,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 
-use super::cloud::{self, DriveFile};
+use super::cloud;
 use super::error::{ApiError, ApiResult};
 use super::files::{self, RenamePatch};
 use super::models::ParentRef;
@@ -28,7 +27,7 @@ use super::settings::{self, DownloadConfigPatch};
 use super::tasks::CreateTaskParams;
 use super::util::{
     basename_of, canonical_path, encode_uri_component, is_previewable, json_field_string, json_i64,
-    mime_of, norm_path, now_ms, random_hex, relative_suffix, resolve_path, sanitize_filename,
+    mime_of, norm_path, now_ms, random_hex, relative_suffix, resolve_path,
 };
 use super::AppState;
 
@@ -841,11 +840,6 @@ async fn delete_task(
     Ok(Json(json!({ "ok": true })))
 }
 
-fn cloud_credential(state: &AppState, platform: &str) -> ApiResult<Value> {
-    let db = state.db.lock().unwrap();
-    settings::get_cloud_credential(&db, &state.paths.data_dir, platform)
-}
-
 async fn cloud_credential_status(
     State(state): State<Arc<AppState>>,
     AxumPath(platform): AxumPath<String>,
@@ -882,93 +876,14 @@ async fn cloud_parse(
         .as_str()
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| ApiError::bad_request("缺少分享链接"))?;
-    let (platform, _, _, _) = cloud::parse_link(link)?;
-    let credential = cloud_credential(&state, &platform)?;
-    Ok(Json(cloud::parse(&state.client, link, &credential).await?))
+    Ok(Json(cloud::parse_cloud_share(&state, link).await?))
 }
 
 async fn cloud_list_folder(
     State(state): State<Arc<AppState>>,
     BodyJson(mut body): BodyJson,
 ) -> ApiResult<Json<Value>> {
-    let platform = cloud::text(&body, "platform");
-    let share_id = cloud::text(&body, "shareId");
-    if share_id.is_empty() {
-        return Err(ApiError::bad_request("缺少分享 ID"));
-    }
-    let parent = body["pdirFid"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let credential = cloud_credential(&state, &platform)?;
-    let session = body
-        .get_mut("session")
-        .filter(|v| v.is_object())
-        .ok_or_else(|| ApiError::bad_request("缺少分享会话"))?;
-    let files = cloud::list_folder(
-        &state.client,
-        &platform,
-        &share_id,
-        parent.as_deref(),
-        session,
-        &credential,
-    )
-    .await?;
-    Ok(Json(json!({ "files": files, "session": session })))
-}
-
-async fn create_cloud_download(
-    state: &AppState,
-    body: &Value,
-) -> ApiResult<super::models::TaskDto> {
-    let platform = cloud::text(body, "platform");
-    cloud::platform_name(&platform)?;
-    let share_id = cloud::text(body, "shareId");
-    let share_link = cloud::text(body, "shareLink");
-    let (link_platform, link_id, _, _) = cloud::parse_link(&share_link)?;
-    if platform != link_platform || share_id != link_id {
-        return Err(ApiError::bad_request(
-            "分享链接与网盘会话不一致，请重新解析",
-        ));
-    }
-    let file: DriveFile = serde_json::from_value(body["file"].clone())
-        .map_err(|_| ApiError::bad_request("缺少有效文件参数"))?;
-    if file.fid.is_empty() || file.name.is_empty() {
-        return Err(ApiError::bad_request("文件 ID 或名称为空"));
-    }
-    let filename = sanitize_filename(&file.name);
-    if filename.is_empty() || filename == "." || filename == ".." {
-        return Err(ApiError::bad_request("文件名无效"));
-    }
-    let credential = cloud_credential(state, &platform)?;
-    let resolved = cloud::resolve(
-        &state.client,
-        &platform,
-        &share_id,
-        &body["session"],
-        &file,
-        &credential,
-    )
-    .await?;
-    // 只记录重新解析需要的文件信息，不把 Cookie、Authorization 或校验令牌写入任务元数据。
-    state
-        .tasks
-        .create(CreateTaskParams {
-            source: platform,
-            url: Some(resolved.url),
-            torrent_id: None,
-            torrent_name: None,
-            filename: Some(filename.clone()),
-            headers: Some(resolved.headers),
-            uc: None,
-            cloud: Some(json!({
-                "shareId": share_id, "shareLink": share_link, "file": file,
-                "filename": filename, "size": file.size,
-                "parentId": file.parent_id, "passcode": cloud::text(&body["session"], "passcode")
-            })),
-            connections: None,
-        })
-        .await
+    Ok(Json(cloud::list_cloud_folder(&state, &mut body).await?))
 }
 
 async fn cloud_download(
@@ -977,7 +892,7 @@ async fn cloud_download(
 ) -> ApiResult<(StatusCode, Json<super::models::TaskDto>)> {
     Ok((
         StatusCode::CREATED,
-        Json(create_cloud_download(&state, &body).await?),
+        Json(cloud::create_cloud_download(&state, &body).await?),
     ))
 }
 
@@ -985,48 +900,9 @@ async fn cloud_redownload(
     State(state): State<Arc<AppState>>,
     AxumPath(id): AxumPath<i64>,
 ) -> ApiResult<(StatusCode, Json<super::models::TaskDto>)> {
-    let task = state
-        .tasks
-        .get(id)?
-        .ok_or_else(|| ApiError::not_found("任务不存在"))?;
-    cloud::platform_name(&task.source)?;
-    let meta = &task.metadata["cloud"];
-    let link = cloud::text(meta, "shareLink");
-    let mut url =
-        url::Url::parse(&link).map_err(|_| ApiError::bad_request("任务缺少原始分享链接"))?;
-    let passcode = cloud::text(meta, "passcode");
-    if !passcode.is_empty() {
-        url.query_pairs_mut().clear().append_pair("pwd", &passcode);
-    }
-    let credential = cloud_credential(&state, &task.source)?;
-    let mut parsed = cloud::parse(&state.client, url.as_str(), &credential).await?;
-    let parent = cloud::text(meta, "parentId");
-    let file_id = cloud::text(&meta["file"], "fid");
-    let file = if parent.is_empty() {
-        parsed["files"]
-            .as_array()
-            .and_then(|a| a.iter().find(|f| cloud::text(f, "fid") == file_id))
-            .cloned()
-    } else {
-        let files = cloud::list_folder(
-            &state.client,
-            &task.source,
-            &cloud::text(&parsed, "shareId"),
-            Some(&parent),
-            &mut parsed["session"],
-            &credential,
-        )
-        .await?;
-        files
-            .into_iter()
-            .find(|f| f.fid == file_id)
-            .map(|f| json!(f))
-    }
-    .ok_or_else(|| ApiError::not_found("分享中已找不到该文件"))?;
-    parsed["file"] = file;
     Ok((
         StatusCode::CREATED,
-        Json(create_cloud_download(&state, &parsed).await?),
+        Json(cloud::redownload_cloud_task(&state, id).await?),
     ))
 }
 
@@ -1034,173 +910,24 @@ async fn uc_parse(
     State(state): State<Arc<AppState>>,
     BodyJson(body): BodyJson,
 ) -> ApiResult<Json<Value>> {
-    let object = body.as_object();
-    let Some(share_link) = object
-        .and_then(|o| o.get("shareLink"))
-        .and_then(Value::as_str)
-    else {
-        return Err(ApiError::bad_request("缺少分享链接"));
-    };
-    let supplied = object
-        .and_then(|o| o.get("cookie"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let saved = {
-        let db = state.db.lock().unwrap();
-        settings::get_uc_cookie(&db, &state.paths.data_dir)
-    };
-    let cookie = if supplied.is_empty() {
-        saved
-    } else {
-        supplied.to_string()
-    };
-    let parsed = super::uc::parse(&state.client, share_link, &cookie)
-        .await
-        .map_err(ApiError::internal)?;
-    let mut value = serde_json::to_value(parsed).map_err(|e| ApiError::internal(e.to_string()))?;
-    if let Some(obj) = value.as_object_mut() {
-        obj.insert("cookieUsed".to_string(), json!(!cookie.is_empty()));
-    }
-    Ok(Json(value))
+    Ok(Json(cloud::parse_uc_share(&state, &body).await?))
 }
 
 async fn uc_list_folder(
     State(state): State<Arc<AppState>>,
     BodyJson(body): BodyJson,
 ) -> ApiResult<Json<Value>> {
-    let object = body.as_object();
-    let share_id = object
-        .and_then(|o| o.get("shareId"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let session = object
-        .and_then(|o| o.get("session"))
-        .and_then(Value::as_object);
-    let stoken = session
-        .and_then(|s| s.get("stoken"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if share_id.is_empty() || stoken.is_empty() {
-        return Err(ApiError::bad_request("缺少目录参数"));
-    }
-    let pdir = object
-        .and_then(|o| o.get("pdirFid"))
-        .and_then(Value::as_str);
-    let ctoken = session
-        .and_then(|s| s.get("ctoken"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let cookies = session
-        .and_then(|s| s.get("cookies"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    // 优先采用最新保存的 Cookie，避免前端旧会话在 Cookie 更新后仍使用过期凭据。
-    let saved = {
-        let db = state.db.lock().unwrap();
-        settings::get_uc_cookie(&db, &state.paths.data_dir)
-    };
-    let (cookies, ctoken) = super::uc::merge_cookies_with_ctoken(cookies, &saved, ctoken);
-    let files = super::uc::list_folder(&state.client, share_id, stoken, pdir, &ctoken, &cookies)
-        .await
-        .map_err(ApiError::internal)?;
-    Ok(Json(json!({ "files": files })))
+    Ok(Json(cloud::list_uc_folder(&state, &body).await?))
 }
 
 async fn uc_download(
     State(state): State<Arc<AppState>>,
     BodyJson(body): BodyJson,
 ) -> ApiResult<(StatusCode, Json<super::models::TaskDto>)> {
-    let object = body.as_object();
-    let share_id = object
-        .and_then(|o| o.get("shareId"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let fid = object
-        .and_then(|o| o.get("fid"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if share_id.is_empty() || fid.is_empty() {
-        return Err(ApiError::bad_request("缺少下载参数"));
-    }
-    let stoken = object
-        .and_then(|o| o.get("stoken"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let share_fid_token = object
-        .and_then(|o| o.get("shareFidToken"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let ctoken = object
-        .and_then(|o| o.get("ctoken"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let cookies = object
-        .and_then(|o| o.get("cookies"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    // 优先采用最新保存的 Cookie：Cookie 过期重新保存后，解析页旧会话不应继续用旧凭据。
-    let saved = {
-        let db = state.db.lock().unwrap();
-        settings::get_uc_cookie(&db, &state.paths.data_dir)
-    };
-    let (cookies, ctoken) = super::uc::merge_cookies_with_ctoken(cookies, &saved, ctoken);
-    let url = super::uc::resolve_download(
-        &state.client,
-        share_id,
-        stoken,
-        fid,
-        share_fid_token,
-        &ctoken,
-        &cookies,
-    )
-    .await
-    .map_err(ApiError::internal)?;
-    let probe =
-        super::uc::probe_download_url(&state.client, &url, &cookies, Duration::from_secs(8)).await;
-    if probe.kind == "cookie_expired" {
-        return Err(ApiError::with_kind(
-            403,
-            "UC Cookie 已失效，请在设置中更新后重试",
-            "cookie_expired",
-        ));
-    }
-    if probe.kind == "url_invalid" {
-        return Err(ApiError::with_kind(
-            502,
-            "直链校验失败（签名无效），请重试",
-            "url_invalid",
-        ));
-    }
-    let headers = super::uc::download_headers(&cookies, &ctoken);
-    let uc_meta = json!({
-        "shareId": share_id,
-        "stoken": stoken,
-        "fid": fid,
-        "shareFidToken": share_fid_token,
-        "parentFid": object.and_then(|o| o.get("parentFid")).and_then(Value::as_str),
-        "shareLink": object.and_then(|o| o.get("shareLink")).and_then(Value::as_str).unwrap_or(""),
-        "filename": object.and_then(|o| o.get("filename")).and_then(Value::as_str).unwrap_or(""),
-        "size": json_i64(object.and_then(|o| o.get("size"))).unwrap_or(0),
-        "retryCount": 0,
-        "lastRefreshAt": 0,
-    });
-    let task = state
-        .tasks
-        .create(CreateTaskParams {
-            source: "uc".to_string(),
-            url: Some(url),
-            torrent_id: None,
-            torrent_name: None,
-            filename: object
-                .and_then(|o| o.get("filename"))
-                .map(json_field_string),
-            headers: Some(headers),
-            uc: Some(uc_meta),
-            cloud: None,
-            connections: json_i64(object.and_then(|o| o.get("connections"))),
-        })
-        .await?;
-    Ok((StatusCode::CREATED, Json(task)))
+    Ok((
+        StatusCode::CREATED,
+        Json(cloud::create_uc_download(&state, &body).await?),
+    ))
 }
 
 async fn cookie_status(State(state): State<Arc<AppState>>) -> ApiResult<Json<Value>> {

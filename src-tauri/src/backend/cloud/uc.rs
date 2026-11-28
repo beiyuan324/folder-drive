@@ -1,19 +1,20 @@
-//! UC 网盘解析服务：分享链接 → 会话（ctoken/stoken/cookie）→ 文件列表 → 下载直链。
-//! 使用 reqwest 保持现有请求参数、请求头和错误分类。
+//! UC 网盘解析服务：分享链接 → 会话（ctoken/stoken/cookie）→ 文件列表 → 下载直链与预检。
 
 use std::time::Duration;
 
 use reqwest::header::{
-    HeaderMap, HeaderValue, ACCEPT, CONTENT_TYPE, COOKIE, ORIGIN, RANGE, REFERER, SET_COOKIE,
-    USER_AGENT,
+    HeaderMap, HeaderValue, ACCEPT, CONTENT_TYPE, COOKIE, ORIGIN, RANGE, REFERER, USER_AGENT,
 };
 use reqwest::{Client, Method, StatusCode};
 use serde::Serialize;
 use serde_json::{json, Value};
 use url::Url;
 
-use super::models::UcFileDto;
-use super::util::encode_uri_component;
+use crate::backend::models::UcFileDto;
+use crate::backend::util::{encode_uri_component, json_i64};
+
+use super::cookies::{merge_set_cookies, set_cookie_parts};
+use super::http::no_redirect_client;
 
 pub const UC_API: &str = "https://pc-api.uc.cn/1/clouddrive";
 pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) uc-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch";
@@ -134,131 +135,11 @@ pub fn extract_ids(share_link: &str) -> (Option<String>, Option<String>) {
     (share_id, pdir_fid)
 }
 
-fn set_cookie_parts(headers: &HeaderMap) -> Vec<String> {
-    headers
-        .get_all(SET_COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok().map(|s| s.to_string()))
-        .collect()
-}
-
-/// 解析 `a=1; b=2` 为有序 name→value 列表（保持原顺序，同名后者覆盖前者）。
-fn parse_cookie_pairs(cookies: &str) -> Vec<(String, String)> {
-    let mut pairs: Vec<(String, String)> = Vec::new();
-    for part in cookies.split(';') {
-        let part = part.trim();
-        if part.is_empty() {
-            continue;
-        }
-        let Some((name, value)) = part.split_once('=') else {
-            continue;
-        };
-        let name = name.trim();
-        let value = value.trim();
-        if name.is_empty() {
-            continue;
-        }
-        if let Some(existing) = pairs.iter_mut().find(|(n, _)| n == name) {
-            existing.1 = value.to_string();
-        } else {
-            pairs.push((name.to_string(), value.to_string()));
-        }
-    }
-    pairs
-}
-
-/// 读取最终 Cookie 字符串中的指定值；同名项以后出现的值为准。
-fn cookie_value(cookies: &str, name: &str) -> Option<String> {
-    parse_cookie_pairs(cookies)
-        .into_iter()
-        .find_map(|(cookie_name, value)| (cookie_name == name).then_some(value))
-}
-
-fn format_cookie_pairs(pairs: &[(String, String)]) -> String {
-    pairs
-        .iter()
-        .map(|(n, v)| format!("{n}={v}"))
-        .collect::<Vec<_>>()
-        .join("; ")
-}
-
-fn set_cookie_value(cookies: &str, name: &str, value: &str) -> String {
-    let mut pairs = parse_cookie_pairs(cookies);
-    if let Some(existing) = pairs
-        .iter_mut()
-        .find(|(cookie_name, _)| cookie_name == name)
-    {
-        existing.1 = value.to_string();
-    } else {
-        pairs.push((name.to_string(), value.to_string()));
-    }
-    format_cookie_pairs(&pairs)
-}
-
-/// 将 `preferred` 中的 Cookie 同名值覆盖到 `base`，并保留 `preferred` 独有项。
-/// 用于下载/列目录时强制采用最新保存的凭据，避免前端 keep-alive 旧会话继续用过期 Cookie。
-pub fn merge_cookies(base: &str, preferred: &str) -> String {
-    if preferred.trim().is_empty() {
-        return base.trim().to_string();
-    }
-    if base.trim().is_empty() {
-        return preferred.trim().to_string();
-    }
-    let mut pairs = parse_cookie_pairs(base);
-    for (name, value) in parse_cookie_pairs(preferred) {
-        if let Some(existing) = pairs.iter_mut().find(|(n, _)| *n == name) {
-            existing.1 = value;
-        } else {
-            pairs.push((name, value));
-        }
-    }
-    format_cookie_pairs(&pairs)
-}
-
-/// 合并 Cookie，并保证返回的 `ctoken` 与 Cookie 头中的值完全一致。
-pub fn merge_cookies_with_ctoken(
-    base: &str,
-    preferred: &str,
-    fallback_ctoken: &str,
-) -> (String, String) {
-    let merged = merge_cookies(base, preferred);
-    let ctoken = cookie_value(preferred, "ctoken")
-        .filter(|value| !value.is_empty())
-        .or_else(|| (!fallback_ctoken.is_empty()).then(|| fallback_ctoken.to_string()))
-        .or_else(|| cookie_value(&merged, "ctoken").filter(|value| !value.is_empty()));
-    match ctoken {
-        Some(ctoken) => (set_cookie_value(&merged, "ctoken", &ctoken), ctoken),
-        None => (merged, String::new()),
-    }
-}
-
-fn merge_set_cookies(cookies: &mut String, ctoken: &mut String, set_cookies: &[String]) {
-    for cookie in set_cookies {
-        let parts = cookie.split(';').next().unwrap_or("");
-        let Some((name, value)) = parts.split_once('=') else {
-            continue;
-        };
-        if name == "ctoken" {
-            *ctoken = value.to_string();
-        }
-        if !name.is_empty() && !value.is_empty() && !cookies.contains(&format!("{name}=")) {
-            if !cookies.is_empty() {
-                cookies.push_str("; ");
-            }
-            cookies.push_str(parts);
-        }
-    }
-}
-
 /// 访问分享页拿 ctoken，并合并 set-cookie 进会话。
 /// 手动处理重定向以免丢失中间响应的 Cookie；与现有 follow 语义一致。
 pub async fn get_ctoken(share_link: &str, cookie: &str) -> Result<UcSession, String> {
     let first_url = share_link.split('#').next().unwrap_or(share_link);
-    let redirect_client = super::http_client_builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .build()
-        .map_err(|e| e.to_string())?;
+    let redirect_client = no_redirect_client()?;
     let mut current = Url::parse(first_url).map_err(|e| e.to_string())?;
     let mut cookies = cookie.to_string();
     let mut ctoken = String::new();
@@ -392,11 +273,6 @@ pub async fn get_file_list(
 }
 
 fn normalize_item(item: &Value) -> UcFileDto {
-    let size = item
-        .get("size")
-        .and_then(Value::as_i64)
-        .or_else(|| item.get("size").and_then(Value::as_f64).map(|n| n as i64))
-        .unwrap_or(0);
     UcFileDto {
         fid: item
             .get("fid")
@@ -408,7 +284,7 @@ fn normalize_item(item: &Value) -> UcFileDto {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string(),
-        size,
+        size: json_i64(item.get("size")).unwrap_or(0),
         file: item.get("file").and_then(Value::as_bool).unwrap_or(false),
         format_type: item
             .get("format_type")
@@ -608,26 +484,4 @@ pub async fn list_folder(
             .map(normalize_item)
             .collect(),
     )
-}
-
-/// 下载直链（保留会话），供创建任务前调用
-pub async fn resolve_download(
-    client: &Client,
-    share_id: &str,
-    stoken: &str,
-    fid: &str,
-    share_fid_token: &str,
-    ctoken: &str,
-    cookies: &str,
-) -> Result<String, String> {
-    get_download_url(
-        client,
-        share_id,
-        stoken,
-        fid,
-        share_fid_token,
-        ctoken,
-        cookies,
-    )
-    .await
 }

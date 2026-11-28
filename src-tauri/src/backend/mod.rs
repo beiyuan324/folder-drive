@@ -22,7 +22,6 @@ pub mod models;
 pub mod routes;
 pub mod settings;
 pub mod tasks;
-pub mod uc;
 pub mod update_gate;
 pub mod util;
 pub mod winutil;

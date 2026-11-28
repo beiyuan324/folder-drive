@@ -9,13 +9,13 @@ use std::time::{Duration, Instant};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
+use super::cloud::uc;
 use super::config::{Paths, Storage};
 use super::error::{ApiError, ApiResult};
 use super::files;
 use super::gopeed::{GopeedEvent, GopeedManager};
 use super::models::{DownloadConfigDto, TaskDto};
 use super::settings::{self, DownloadConfigPatch};
-use super::uc;
 use super::util::{
     basename_of, json_i64, json_u64, json_value_string, move_path, norm_path, now_iso, now_ms,
     random_u64, relative_suffix, replace_windows_reserved_chars, unique_path,
