@@ -29,7 +29,4 @@ export const DOWNLOAD_CONFIG_LIMITS = {
   maxRunning: { min: 1, max: 10, step: 1 },
 } as const;
 
-export const BACKEND_DEFAULTS = {
-  port: 17210,
-  maxPortTries: 20,
-} as const;
+export { default as BACKEND_DEFAULTS } from '../../src-tauri/backend-defaults.json' with { type: 'json' };

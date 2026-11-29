@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
+import { resolveConfig } from 'vite';
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -36,6 +37,9 @@ async function loadCompiledFrontendModules() {
     await writeFile(outPath, result.outputText, 'utf8');
   }
 
+  await mkdir(join(outRoot, 'src-tauri'));
+  await copyFile(join(repoRoot, 'src-tauri/backend-defaults.json'), join(outRoot, 'src-tauri/backend-defaults.json'));
+
   // 编译 domain/tasks.ts 并把 `@/api` 指向测试桩
   const apiStubPath = join(outRoot, 'src/api/index.mjs');
   await mkdir(dirname(apiStubPath), { recursive: true });
@@ -57,12 +61,25 @@ async function loadCompiledFrontendModules() {
 
   return {
     outRoot,
+    constants: await import(pathToFileURL(join(outRoot, 'src/constants/index.mjs')).href),
     format: await import(pathToFileURL(join(outRoot, 'src/utils/format.mjs')).href),
     files: await import(pathToFileURL(join(outRoot, 'src/domain/files.mjs')).href),
     shares: await import(pathToFileURL(join(outRoot, 'src/domain/shares.mjs')).href),
     tasks: await import(pathToFileURL(tasksOut).href),
   };
 }
+
+test('浏览器探测与 Vite 相对 API 代理使用同一默认回环端口', async () => {
+  const mods = await loadCompiledFrontendModules();
+  try {
+    const { port, maxPortTries } = mods.constants.BACKEND_DEFAULTS;
+    assert.deepEqual({ port, maxPortTries }, { port: 17210, maxPortTries: 20 });
+    const vite = await resolveConfig({ root: repoRoot }, 'serve');
+    assert.equal(vite.server.proxy['/api'].target, `http://127.0.0.1:${port}`);
+  } finally {
+    await rm(mods.outRoot, { recursive: true, force: true });
+  }
+});
 
 test('format 工具正确格式化大小、速度、日期与路径', async () => {
   const mods = await loadCompiledFrontendModules();

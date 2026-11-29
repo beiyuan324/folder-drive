@@ -59,6 +59,40 @@ impl LocalApp {
     }
 }
 
+#[test]
+fn backend_reports_the_port_selected_after_a_bind_conflict() {
+    let root = std::env::temp_dir().join(format!("folder-drive-port-{}", random_u64()));
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let occupied = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = occupied.local_addr().unwrap().port();
+        let mut options = StartOptions::new(root.join("data"), None, root.join("missing.exe"));
+        let (default_port, default_tries) = (options.base_port, options.port_tries);
+        assert_eq!((default_port, default_tries), (17210, 20));
+        options.base_port = port;
+
+        let backend = backend::start(options).await.unwrap();
+        assert!(backend.port > port);
+        assert!(backend.port - port < default_tries);
+        assert_eq!(
+            std::fs::read_to_string(&backend.state.paths.port_file).unwrap(),
+            backend.port.to_string()
+        );
+        let status = backend::http_client_builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!("http://127.0.0.1:{}/api/health", backend.port))
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, StatusCode::OK);
+    });
+    drop(runtime);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[tokio::test]
 async fn health_settings_and_task_config_contracts() {
     let app = LocalApp::start("sys").await;

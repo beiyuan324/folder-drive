@@ -42,8 +42,7 @@ pub fn http_client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
 }
 
-pub const BASE_PORT: u16 = 17210;
-const PORT_TRIES: u16 = 20;
+include!(concat!(env!("OUT_DIR"), "/backend_defaults.rs"));
 
 pub struct AppState {
     pub paths: Paths,
@@ -211,7 +210,11 @@ async fn bind_port(base: u16, tries: u16) -> std::io::Result<(TcpListener, u16)>
         let port = base.saturating_add(offset);
         match TcpListener::bind(("127.0.0.1", port)).await {
             Ok(listener) => return Ok((listener, port)),
-            Err(err) if err.kind() == std::io::ErrorKind::AddrInUse && offset + 1 < tries => {}
+            // Winsock 对排他占用的端口也可能返回 WSAEACCES（10013）。
+            Err(err)
+                if offset + 1 < tries
+                    && (err.kind() == std::io::ErrorKind::AddrInUse
+                        || cfg!(windows) && err.raw_os_error() == Some(10013)) => {}
             Err(err) => return Err(err),
         }
     }

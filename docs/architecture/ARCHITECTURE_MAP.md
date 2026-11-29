@@ -178,6 +178,6 @@ flowchart TD
 | --- | --- | --- |
 | 网盘适配与应用编排同模块，造成两个依赖环 | `routes/shares.rs` 既经 `cloud/mod.rs` 调用 `tasks.create`，任务同步又调用 `cloud::uc`。`settings.rs` 调用 `cloud::platform_name`，原网盘编排又读 settings | Batch 9 拆出 `share_downloads`。保留 `/api/uc/*` 与 `/api/cloud/*` 两组协议和请求格式，以及被 `tests/cloud_downloads.rs` 使用的适配器接口 |
 | 文件域和迁移编排同目录 | 基线 `files/storage.rs` 通过 `AppState.tasks` 判断并迁移任务。`tasks/{mod,sync}.rs` 又消费 `files` 查询和登记能力 | Batch 10 将跨领域迁移上移，由各表所有者参与同一事务 |
-| 端口发现和 Vite 固定代理并存 | `api/client.ts::detectBase` 探测实际服务，Vite 相对 `/api` 代理固定 `17210`。仓库内正常调用使用绝对地址。代理的仓库外调试消费者待确认 | 保留 Vite 开发兼容。Rust 和前端探测共同约束默认端口范围，测试守住同步 |
+| 端口发现和 Vite 固定代理并存 | `api/client.ts::detectBase` 探测实际服务，Vite 相对 `/api` 代理到默认端口。仓库内正常调用使用绝对地址。代理的仓库外调试消费者待确认 | Batch 12 将默认端口范围归入 `src-tauri/backend-defaults.json`。Rust 契约测试覆盖冲突回退及 `server.port`，前端测试核对探测范围及代理目标 |
 | 公共网盘 API 与 UC 专用 API | `api/index.ts` 按平台选择端点，`cloud::uc` 特有会话 Cookie、探测、重签和错误语义 | 保留独立端点及持久化格式。统一通用编排须先补 UC 成功、过期与重签夹具 |
 | 发布前门禁与日常集成门禁 | 基线 `release.yml` 只由 tag 或手动调用 | Batch 11 将 Windows 验证收口到 `.github/actions/windows-checks/action.yml`，由 `ci.yml` 和 `release.yml` 调用。托管 runner 待首次执行 |
