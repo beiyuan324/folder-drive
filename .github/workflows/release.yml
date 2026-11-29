@@ -24,11 +24,11 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
       GH_REPO: ${{ github.repository }}
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -37,56 +37,20 @@ jobs:
 
       - name: 核对正式标签、版本和签名配置
         env:
+          GH_TOKEN: ${{ github.token }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: node .github/release.mjs preflight
 
-      - uses: dtolnay/rust-toolchain@stable
+      # 手动补发旧标签时，从工作流提交读取验证动作，应用源码仍来自标签。
+      - uses: actions/checkout@v4
         with:
-          targets: x86_64-pc-windows-msvc
+          ref: ${{ github.workflow_sha }}
+          path: .release-workflow
+          sparse-checkout: .github/actions/windows-checks
+          persist-credentials: false
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: 安装锁定的前端依赖
-        run: npm ci
-
-      - name: 下载并校验固定 gopeed 引擎
-        shell: pwsh
-        run: |
-          $dependency = Get-Content -LiteralPath build-deps/gopeed.json -Raw | ConvertFrom-Json
-          if ($dependency.url -ne 'https://github.com/beiyuan324/folder-drive/releases/download/build-deps-v1/gopeed-web.exe') {
-            throw '构建依赖地址不符合固定来源'
-          }
-          $enginePath = Join-Path $env:GITHUB_WORKSPACE 'bin/gopeed/gopeed-web.exe'
-          New-Item -ItemType Directory -Path (Split-Path -Parent $enginePath) -Force | Out-Null
-          gh release download build-deps-v1 --repo beiyuan324/folder-drive --pattern gopeed-web.exe --output $enginePath --clobber
-          if ($LASTEXITCODE -ne 0) { throw '下载固定 gopeed 引擎失败' }
-          $actualHash = (Get-FileHash -LiteralPath $enginePath -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actualHash -ne $dependency.sha256.ToLowerInvariant()) {
-            throw 'gopeed SHA-256 不匹配，停止发布'
-          }
-
-      - name: 前端类型检查
-        run: npm run check
-
-      - name: 架构规范守护检查
-        run: npm run check:arch
-
-      - name: 前端与工具链单元测试
-        run: npm test
-
-      - name: Rust 格式与静态检查
-        run: |
-          cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
-          cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
-
-      - name: Rust 单元与接口契约测试
-        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --test dependency_replacements --test http_api
-
-      - name: 官方网盘下载集成测试
-        run: npm run test:cloud
+      - uses: ./.release-workflow/.github/actions/windows-checks
 
       - name: 构建签名安装包
         env:
@@ -95,7 +59,11 @@ jobs:
         run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis -- --locked
 
       - name: 通过 GitHub CLI 上传至草稿
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: node .github/release.mjs upload
 
       - name: 确认更新产物完整后公开发布
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: node .github/release.mjs publish
