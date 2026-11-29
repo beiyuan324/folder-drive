@@ -128,3 +128,10 @@
 | 待补证 | UC 的会话、探测和重签与通用网盘有真实行为差异 | Batch 13 已锁定旧记录的前端重下调用，Batch 14 已覆盖从有效 UC 会话取链、预检及真实 Gopeed 下载。统一入口前需覆盖会话建立、目录、重签和失效分类。先为手动重定向客户端补隔离夹具 |
 | 待产品决策 | ADR 中列出的破坏性变更及兼容接口移除 | 保留已建立的入口和历史字段 |
 | 待桌面和联机验收 | 真实账号权限与验证码、Tauri 托盘与更新安装、GitHub 托管 CI | 本地自动检查、前端模拟和 HTTPS 夹具已通过。按正式发布验收场景逐项核对 |
+
+### 本轮收尾验收
+
+- Batch 9–15 分别通过各自的行为基线和迁移后检查。Batch 15 提交为 `d7ab1fb`。HTTP 路由、SQLite 表结构、加密载荷和历史记录格式沿用原契约，业务改动锁定在 Windows 端口回退、下载连接数取值和任务缓存刷新。
+- Node 22.22.3 上 `npm run check`、`npm run check:arch`、`npm test`（21 项）和 `npm run build` 通过。Rust 格式与严格 Clippy 通过，Rust 单元、兼容和 HTTP 契约测试通过 23 项。HTTPS 夹具和真实 Gopeed 集成通过 13 项，观测 23 次文件请求。`actionlint` 通过两个 workflow 的静态检查。
+- `npm run tauri -- build --debug --no-bundle --ci -- --locked` 成功生成 Windows 应用 `src-tauri/target/debug/folder-drive.exe`。安装器签名、实际安装、真实账号以及托管 Windows runner 的首次执行仍是集成后的验收项。
+- 接续顺序以本页任务池为准。UC 后端协议补证先于合并专用入口，已知调用方继续使用现有协议。分支提交可逐批审查和回退。
