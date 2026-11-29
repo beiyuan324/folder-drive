@@ -8,7 +8,6 @@ import {
   PhTrash as TrashIcon,
 } from '@phosphor-icons/vue';
 import { useTasksStore } from '@/stores/tasks';
-import { useSettingsStore } from '@/stores/settings';
 import { api } from '@/api';
 import { isTaskActive } from '@/domain/tasks';
 import { formatSpeed, getErrorMessage } from '@/utils/format';
@@ -18,7 +17,6 @@ import type { TaskFilterTab, TaskItem, TaskSource } from '@/types';
 
 const router = useRouter();
 const tasks = useTasksStore();
-const settings = useSettingsStore();
 const message = useMessage();
 const dialog = useDialog();
 
@@ -91,9 +89,7 @@ async function createTask(payload: { source: TaskSource; url: string; file: File
       const tmp = await api.uploadTmp(payload.file);
       await tasks.create({ source: 'torrent', torrentName: tmp.name });
     } else {
-      const connections =
-        payload.source === 'url' ? settings.downloadConfig.httpConnections : undefined;
-      await tasks.create({ source: payload.source, url: payload.url, connections });
+      await tasks.create({ source: payload.source, url: payload.url });
     }
     message.success('任务已创建');
     showNew.value = false;

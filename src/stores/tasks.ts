@@ -48,7 +48,7 @@ export const useTasksStore = defineStore('tasks', () => {
     return refreshPromise;
   }
 
-  async function create(payload: { source: TaskSource; url?: string; torrentId?: number; torrentName?: string; connections?: number }) {
+  async function create(payload: { source: TaskSource; url?: string; torrentId?: number; torrentName?: string }) {
     const row = await api.createTask(payload);
     await refresh();
     return row;

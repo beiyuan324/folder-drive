@@ -182,3 +182,4 @@ flowchart TD
 | 端口发现和 Vite 固定代理并存 | `api/client.ts::detectBase` 探测实际服务，Vite 相对 `/api` 代理到默认端口。仓库内正常调用使用绝对地址。代理的仓库外调试消费者待确认 | Batch 12 将默认端口范围归入 `src-tauri/backend-defaults.json`。Rust 契约测试覆盖冲突回退及 `server.port`，前端测试核对探测范围及代理目标 |
 | 公共网盘 API 与 UC 专用 API | `api/index.ts` 按平台选择端点，`cloud::uc` 特有会话 Cookie、探测、重签和错误语义 | 保留独立端点及持久化格式。Batch 13 将历史重下移入 `stores/tasks.ts` 并验证旧 UC 记录仍能遍历目录。统一后端编排前须补 UC 协议夹具 |
 | 发布前门禁与日常集成门禁 | 基线 `release.yml` 只由 tag 或手动调用 | Batch 11 将 Windows 验证收口到 `.github/actions/windows-checks/action.yml`，由 `ci.yml` 和 `release.yml` 调用。托管 runner 待首次执行 |
+| 下载连接数的权威来源 | `settings.rs` 写入 SQLite 配置，`tasks/mod.rs::create_gopeed_task` 读取持久化值并保留请求级覆盖。下载页和分享页曾把 Pinia 缓存当作显式覆盖 | Batch 14 普通 UI 请求使用后端保存值，设置页仍显示配置投影。测试读取真实 Gopeed 的任务选项，覆盖 HTTP 与 UC 的默认值及显式覆盖 |

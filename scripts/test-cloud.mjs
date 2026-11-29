@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const temp = await mkdtemp(join(tmpdir(), 'folder-drive-cloud-'));
-const hosts = ['drive-h.quark.cn', 'drive-pc.quark.cn', 'pan.baidu.com', 'api-pan.xunlei.com'];
+const hosts = ['drive-h.quark.cn', 'drive-pc.quark.cn', 'pan.baidu.com', 'api-pan.xunlei.com', 'pc-api.uc.cn'];
 const payload = Buffer.from(Array.from({ length: 524288 }, (_, i) => i % 251));
 const failures = [];
 const calls = new Map();
@@ -42,10 +42,12 @@ try {
     count('blob');
     const platform = new URL(req.url, 'http://localhost').pathname.split('/')[2];
     try {
-      assert.equal(req.headers.referer, { quark: 'https://pan.quark.cn/', baidu: 'https://pan.baidu.com/', xunlei: 'https://pan.xunlei.com/' }[platform]);
-      assert(req.headers['user-agent']);
-      if (platform !== 'xunlei') assert(req.headers.cookie?.includes('test-secret'), 'Gopeed 丢失 Cookie');
-      else assert.equal(req.headers.authorization, undefined, 'OAuth 不可发送给下载 CDN');
+      if (platform !== 'direct') {
+        assert.equal(req.headers.referer, { quark: 'https://pan.quark.cn/', baidu: 'https://pan.baidu.com/', xunlei: 'https://pan.xunlei.com/', uc: 'https://drive.uc.cn/' }[platform]);
+        assert(req.headers['user-agent']);
+        if (platform !== 'xunlei') assert(req.headers.cookie?.includes('test-secret'), 'Gopeed 丢失 Cookie');
+        else assert.equal(req.headers.authorization, undefined, 'OAuth 不可发送给下载 CDN');
+      }
     } catch (e) { failures.push(e.message); json(res, { error: e.message }, 400); return; }
     const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
     const start = range ? Number(range[1]) : 0;
@@ -81,6 +83,15 @@ try {
     const p = Object.fromEntries(url.searchParams);
     try {
       assert(hosts.includes(host), '仅能请求官方主机');
+      if (host === 'pc-api.uc.cn' && url.pathname === '/1/clouddrive/file/download') {
+        assert.equal(req.method, 'POST');
+        assert(cookie.includes('test-secret'));
+        assert.deepEqual(body.fids, ['uc-file']);
+        assert.deepEqual(body.fids_token, ['uc-file-token']);
+        assert.equal(body.pwd_id, 'uc-share');
+        assert.equal(body.stoken, 'uc-share-token');
+        return json(res, { data: [{ download_url: blob('uc', 'uc-file.bin') }] });
+      }
       if (scenario === 'http403') return json(res, {}, 403);
       if (scenario === 'expired') return json(res, host.includes('quark') ? { code: '31001', message: '登录失效' }
         : host.includes('baidu') ? { errno: '-6', errmsg: '登录失效' } : { error_code: '9', error_description: 'captcha token expired' });
@@ -176,7 +187,8 @@ try {
   child = spawn('cargo', ['test', '--manifest-path', 'src-tauri/Cargo.toml', '--locked',
     '--test', 'cloud_downloads', '--', '--test-threads=1', '--include-ignored'], {
     cwd: root, stdio: 'inherit', windowsHide: true, env: { ...process.env,
-      FOLDER_DRIVE_TEST_HTTPS_PORT: String(tlsPort), FOLDER_DRIVE_TEST_CA: cert, FOLDER_DRIVE_TEST_ROOT: temp },
+      FOLDER_DRIVE_TEST_HTTPS_PORT: String(tlsPort), FOLDER_DRIVE_TEST_CA: cert, FOLDER_DRIVE_TEST_ROOT: temp,
+      FOLDER_DRIVE_TEST_HTTP_FILE: blob('direct', 'direct.bin') },
   });
   const timer = setTimeout(() => child.kill(), 15 * 60_000);
   try { exitCode = await new Promise((done, reject) => {

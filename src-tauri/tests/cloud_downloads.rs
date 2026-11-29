@@ -36,6 +36,7 @@ fn official_client() -> Client {
         "drive-pc.quark.cn",
         "pan.baidu.com",
         "api-pan.xunlei.com",
+        "pc-api.uc.cn",
     ] {
         builder = builder.resolve(host, addr);
     }
@@ -491,6 +492,46 @@ async fn mismatched_share_and_folder_download_are_rejected() {
         .0,
         StatusCode::BAD_REQUEST
     );
+}
+
+#[tokio::test]
+#[ignore = "npm run test:cloud 提供本地文件夹具和真实 Gopeed"]
+async fn http_and_uc_tasks_use_saved_connections_and_allow_explicit_overrides() {
+    let app = TestApp::new(true).await;
+    let updated = app
+        .request(
+            Method::PUT,
+            "/api/tasks/config",
+            json!({ "httpConnections": 2, "ucConnections": 3 }),
+        )
+        .await;
+    assert_eq!(updated.0, StatusCode::OK);
+    let url = std::env::var("FOLDER_DRIVE_TEST_HTTP_FILE").unwrap();
+    for (path, payload, configured) in [
+        ("/api/tasks", json!({ "source": "url", "url": url }), 2),
+        (
+            "/api/uc/download",
+            json!({
+                "shareId": "uc-share", "stoken": "uc-share-token", "fid": "uc-file",
+                "shareFidToken": "uc-file-token", "filename": "uc-file.bin",
+                "cookies": "auth=test-secret", "ctoken": "uc-cookie-token",
+            }),
+            3,
+        ),
+    ] {
+        for (override_count, expected) in [(None, configured), (Some(1), 1)] {
+            let mut request = payload.clone();
+            if let Some(count) = override_count {
+                request["connections"] = json!(count);
+            }
+            let created = app.request(Method::POST, path, request).await;
+            assert_eq!(created.0, StatusCode::CREATED, "{path}: {created:?}");
+            let gid = created.1["gopeed_id"].as_str().unwrap();
+            let task = app.state.gopeed.get_task(gid).await.unwrap();
+            assert_eq!(task["meta"]["opts"]["extra"]["connections"], expected);
+            app.wait_done(created.1["id"].as_i64().unwrap()).await;
+        }
+    }
 }
 
 #[tokio::test]

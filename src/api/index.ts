@@ -108,11 +108,7 @@ export const api = {
           session: share.session,
           pdirFid,
         }),
-  downloadShare: (
-    share: DriveShare,
-    file: DriveFile,
-    connections?: number,
-  ): Promise<TaskItem> =>
+  downloadShare: (share: DriveShare, file: DriveFile): Promise<TaskItem> =>
     share.platform === 'uc'
       ? requestJson('POST', '/api/uc/download', {
           shareId: share.shareId,
@@ -124,7 +120,6 @@ export const api = {
           shareFidToken: file.share_fid_token,
           filename: file.name,
           size: file.size,
-          connections,
           parentFid: file.parent_id,
         })
       : requestJson('POST', '/api/cloud/download', {

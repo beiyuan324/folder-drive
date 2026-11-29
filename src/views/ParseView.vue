@@ -13,7 +13,6 @@ import {
   isCredentialExpiredError,
   makePendingKey,
 } from '@/domain/shares';
-import { useSettingsStore } from '@/stores/settings';
 import { formatSize } from '@/utils/format';
 import type { DriveFile, DriveParseResult, DriveShare } from '@/types';
 import FileIcon from '@/components/FileIcon.vue';
@@ -21,7 +20,6 @@ import FileIcon from '@/components/FileIcon.vue';
 const message = useMessage();
 const dialog = useDialog();
 const router = useRouter();
-const settings = useSettingsStore();
 const shareText = ref('');
 const parsing = ref(false);
 const parsed = ref<DriveParseResult[]>([]);
@@ -146,7 +144,7 @@ async function downloadOne(file: DriveFile) {
   if (!share || pendingFids.value.has(pendingKey(share, file.fid))) return;
   setPending(share, [file], true);
   try {
-    await api.downloadShare(share, file, settings.downloadConfig.ucConnections);
+    await api.downloadShare(share, file);
     message.success(`已创建任务：${file.name}`);
   } catch (e) {
     handleDownloadError(e, share, file.name);
@@ -183,7 +181,7 @@ async function downloadBatch(kind: 'selected' | 'all') {
     let created = 0;
     for (const file of targets) {
       try {
-        await api.downloadShare(share, file, settings.downloadConfig.ucConnections);
+        await api.downloadShare(share, file);
         created++;
       } catch (e) {
         if (handleDownloadError(e, share, file.name)) break;
