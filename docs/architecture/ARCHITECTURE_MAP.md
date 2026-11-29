@@ -167,6 +167,7 @@ flowchart TD
   存储迁移编排 → files、tasks、settings、UpdateGate
   updater → UpdateGate、任务活动状态、Gopeed 生命周期
 前端视图 → Pinia / 组件组合逻辑 → API 或桌面适配
+任务列表 → stores/tasks 持有缓存和写入版本，丢弃写入前发出的轮询响应
 前端视图与 store → 纯领域规则 / 类型 / 格式和设计令牌
 任务历史视图 → stores/tasks::redownload → HTTP API（领域层禁用 HTTP 导入）
 ```

@@ -1,7 +1,7 @@
 # 架构治理进度追踪
 
-- **隔离工作区**：`d:\alone\folder-drive-arch-governance`（分支 `refactor/arch-governance`）
-- **基线提交**：`56fcf49`（主工作区 `d:\alone\folder-drive` 保持只读零改动）
+- Batch 0–8 的历史基线为 `56fcf49`，当时使用分支 `refactor/arch-governance`。
+- 当前治理从 `5fec7ba` 接续，详见下文的批次记录和任务池。
 
 ## 基线验证数据（Batch 0）
 
@@ -75,42 +75,48 @@
 
 ## 从当前主干接续（2026-11-29）
 
-- 基线 `5fec7ba07249d23b9dbf89a14208541d7f8775c5` 已包含上面的九批。新增治理分支为 `codex/architecture-governance`。精确提交及回退范围可用 `git log --reverse --oneline 5fec7ba..HEAD` 核对。
+- 基线 `5fec7ba07249d23b9dbf89a14208541d7f8775c5` 已包含上面的九批。当前分支 `codex/architecture-governance` 位于 `C:/Users/Beiyuan324/.codex/worktrees/architecture-governance-0318/folder-drive`。从该 worktree 执行 `git log --reverse --oneline 5fec7ba..HEAD` 可核对提交及回退范围。
 - 隔离 worktree 使用锁文件新装 npm 依赖，从本地复制匹配清单 SHA-256 的 Gopeed。基线 `npm run check`、`npm run check:arch`（40 个前端、32 个 Rust 文件）、`npm test`（15）、`npm run build`（4,277 模块）、`cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check`、`cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings` 均通过。`cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --test dependency_replacements --test http_api` 通过 20 项。`npm run test:cloud` 通过 12 项并观测 13 次文件请求。MSVC 链接信息产生 `linker_messages` 警告，退出正常。
 
-### Batch 9 网盘适配器与应用编排
+### Batch 9 网盘适配器与应用编排 `1eecc1e`
 
 - 增加平台专用错误的 HTTP 契约测试，移动实现前 1/1 通过（6 个请求）。迁移 7 个路由调用，移出 `cloud` 的编排实现，保留平台 API 和现有持久化。增设反向依赖守护的正反例。
 - 独立复审使用基线抽取后的函数体和路由差异核对。修正了两处格式及一个移动后未使用的 import。验收 `fmt`、严格 Clippy、架构检查均通过，Node 16/16，Rust 单元/兼容/HTTP 21/21，网盘集成 12/12（13 次文件请求）。UC 的真实上游成功及重签不在当前夹具内。
 
-### Batch 10 存储迁移事务边界
+### Batch 10 存储迁移事务边界 `fb84fe3`
 
 - 设置写入失败的 HTTP 故障注入测试在改动前后均通过。测试覆盖文件索引、任务路径、设置与内存根的回滚，核对原文件字节和目标清理。既有测试覆盖迁移成功、拒绝非空目标和不迁移切换。
 - 自审核对迁移模块移动前后的事务顺序，并检查生产调用方。将迁移对文件域的依赖收紧到索引事务操作，磁盘错误复用 `ApiError::from_io`。旧入口随唯一生产调用方迁移。新增文件域方向和跨层 SQL 的架构守护正反例。
 - 验收 `fmt`、严格 Clippy、架构检查通过，Node 17/17、Rust 单元/兼容/HTTP 22/22、网盘集成 12/12（13 次文件请求）。
 
-### Batch 11 日常 Windows 集成门禁
+### Batch 11 日常 Windows 集成门禁 `e0786d6`
 
 - PR 与 `master` 推送增加只读 Windows 检查。日常集成和带标签发布复用复合动作。应用源码继续从标签检出，复合动作从发布工作流提交加载，兼容手动选择早于本批的标签。发布预检、上传和发布恢复各自的 `GH_TOKEN`，签名密钥保留原步骤作用域。
 - 复审核对了 YAML 解析后的共有步骤、触发器、检出引用、签名/发布命令和凭据作用域，并用 `gh` 确认固定 Gopeed Release 已公开。`actionlint` 1.7.7 检查两份工作流通过。等价命令在隔离环境重跑通过，包括类型、架构、Rust 格式/严格 Clippy、前端构建、Node 17/17、Rust 22/22、网盘集成 12/12（13 次文件请求）。托管 runner 首次执行留待集成。
 
-### Batch 12 本地 HTTP 端口配置与冲突回退
+### Batch 12 本地 HTTP 端口配置与冲突回退 `aa18731`
 
 - 新测试在基线绑定占用的回环端口时捕获 Winsock 10013 和启动 HTTP 500。Windows 下将该错误纳入同一有限端口重试窗口。回归测试确认实际端口写入 `server.port`，`/api/health` 可用。
 - `src-tauri/backend-defaults.json` 供 Cargo、浏览器和 Vite 使用。复审确认构建期校验范围、原 `BASE_PORT` Rust 常量、浏览器默认范围、Vite 固定代理和测试覆盖方式。JSON 解析复用已有锁定依赖，Cargo 锁文件无变更。
 - 类型、架构、Rust 格式和严格 Clippy、前端生产构建均通过。Node 18/18、Rust 23/23、网盘集成 12/12（13 次文件请求）。
 
-### Batch 13 前端任务领域与 HTTP 编排
+### Batch 13 前端任务领域与 HTTP 编排 `6e8c3d9`
 
 - 历史重下迁入 `stores/tasks.ts`，历史页调用该 action，任务领域计算可独立加载。用原实现建立调用基线，包含 UC 旧记录目录遍历和防循环、新会话参数、缺链接和找不到文件、通用网盘及普通 URL。迁移后用相同断言验证 Pinia action。
 - 复审核对唯一视图调用方和重下函数体。架构 AST 守护增加领域层禁用 HTTP 导入的正反例。UC 成功路径的结果来自前端替身，官方协议仍待隔离夹具。
 - 类型、架构、前端生产构建通过，Node 20/20。
 
-### Batch 14 下载连接数以持久化设置为准
+### Batch 14 下载连接数以持久化设置为准 `777426f`
 
 - 下载页和 UC 分享页创建任务时交给后端读取已保存的连接数。删除 UI 层带入缓存值的入口参数，保留 HTTP 调用方显式 `connections` 覆盖的兼容行为。
 - 复审核对单件、批量链接、历史重下和任务创建入口。用真实 Gopeed 核对普通 HTTP 和 UC 的默认配置及显式覆盖。UC 使用本地 HTTPS 模拟直链接口，实际传输仍由 Gopeed 执行。
 - 类型、架构、前端生产构建、Rust 格式和严格 Clippy 通过。Node 20/20、Rust 23/23、网盘及 Gopeed 集成 13/13（23 次文件请求）。
+
+### Batch 15 任务列表写入后的刷新
+
+- 基线复现暂停及删除已完成后仍复用写入前的轮询。测试观察到只读取一次，结果仍包含运行中状态与已删除记录。任务 store 现在按写入版本丢弃过期响应，再合并发起一轮读取。
+- 对照检查创建、暂停、继续和删除四条调用链。保留串行请求、失败时保留快照及后台轮询。回归测试覆盖并发写完后只追加一次读取，以及过期快照未写入。
+- Node 22.22.3 上类型、架构、21 项测试和前端生产构建通过。此批提交可用 `git log --oneline --grep='写入后刷新'` 定位。
 
 ### 接续任务池
 
@@ -119,5 +125,6 @@
 | 高 | `files/storage.rs` 经 `AppState.tasks` 读写任务，任务又查询/登记文件 | Batch 10 已完成。迁移编排在 `storage_migration`，各领域持有本表操作 |
 | 高 | 旧发布工作流只在标签或手动发布时运行检查 | Batch 11 已完成本地验收。集成后观察首个托管 Windows CI |
 | 中 | Rust、浏览器和开发代理使用同一个默认回环端口 | Batch 12 已完成。Vite 代理仍提供相对 `/api` 调试，移除前需确认仓库外消费者 |
-| 待补证 | UC 的会话、探测和重签与通用网盘有真实行为差异 | Batch 13 已锁定旧记录的前端重下调用。UC 官方协议夹具仍需为手动重定向客户端和 API 客户端提供隔离传输。真实账号、验证码、签名安装留作联机和桌面验收 |
+| 待补证 | UC 的会话、探测和重签与通用网盘有真实行为差异 | Batch 13 已锁定旧记录的前端重下调用，Batch 14 已覆盖从有效 UC 会话取链、预检及真实 Gopeed 下载。统一入口前需覆盖会话建立、目录、重签和失效分类。先为手动重定向客户端补隔离夹具 |
 | 待产品决策 | ADR 中列出的破坏性变更及兼容接口移除 | 保留已建立的入口和历史字段 |
+| 待桌面和联机验收 | 真实账号权限与验证码、Tauri 托盘与更新安装、GitHub 托管 CI | 本地自动检查、前端模拟和 HTTPS 夹具已通过。按正式发布验收场景逐项核对 |

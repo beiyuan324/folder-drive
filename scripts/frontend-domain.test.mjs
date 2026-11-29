@@ -113,6 +113,37 @@ test('files 领域逻辑正确分类、排序、剪枝目录树与判断预览�
   }
 });
 
+test('任务写入完成后跳过旧轮询并合并后续刷新', async () => {
+  const mods = await loadCompiledFrontendModules();
+  try {
+    const tasks = mods.useTasksStore(createPinia());
+    const stale = Promise.withResolvers();
+    let reads = 0;
+    let statusBeforeFreshRead;
+    Object.assign(mods.api, {
+      listTasks: async () => {
+        reads += 1;
+        if (reads === 1) return stale.promise;
+        statusBeforeFreshRead = tasks.tasks[0]?.status;
+        return [{ id: 7, status: 'paused' }];
+      },
+      pauseTask: async () => {},
+      deleteTask: async () => {},
+    });
+    const poll = tasks.refresh();
+    const pause = tasks.pause(7);
+    const remove = tasks.remove(8);
+    await Promise.resolve();
+    stale.resolve([{ id: 7, status: 'running' }, { id: 8, status: 'done' }]);
+    await Promise.all([poll, pause, remove]);
+    assert.equal(reads, 2);
+    assert.equal(statusBeforeFreshRead, undefined);
+    assert.deepEqual(tasks.tasks, [{ id: 7, status: 'paused' }]);
+  } finally {
+    await rm(mods.outRoot, { recursive: true, force: true });
+  }
+});
+
 test('历史重下使用当前会话并保留旧 UC 记录的目录遍历', async () => {
   const mods = await loadCompiledFrontendModules();
   try {

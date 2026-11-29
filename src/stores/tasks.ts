@@ -8,6 +8,7 @@ export const useTasksStore = defineStore('tasks', () => {
   const loading = ref(false);
   const pollTimer = ref<number | null>(null);
   let refreshPromise: Promise<void> | null = null;
+  let mutationVersion = 0;
   let polling = false;
   let initialized = false;
   let pollVersion = 0;
@@ -38,9 +39,18 @@ export const useTasksStore = defineStore('tasks', () => {
     refreshPromise = (async () => {
       loading.value = !initialized;
       try {
-        applyTasks(await api.listTasks());
-        initialized = true;
-      } catch { /* 后端暂不可达 */ } finally {
+        let version: number;
+        do {
+          version = mutationVersion;
+          try {
+            const next = await api.listTasks();
+            if (version === mutationVersion) {
+              applyTasks(next);
+              initialized = true;
+            }
+          } catch { /* 后端暂不可达，保留上次快照 */ }
+        } while (version !== mutationVersion);
+      } finally {
         loading.value = false;
         refreshPromise = null;
       }
@@ -48,25 +58,31 @@ export const useTasksStore = defineStore('tasks', () => {
     return refreshPromise;
   }
 
+  // 已完成的写入使在途轮询失效，等待覆盖该写入的下一次读取。
+  function refreshAfterWrite() {
+    mutationVersion++;
+    return refresh();
+  }
+
   async function create(payload: { source: TaskSource; url?: string; torrentId?: number; torrentName?: string }) {
     const row = await api.createTask(payload);
-    await refresh();
+    await refreshAfterWrite();
     return row;
   }
 
   async function pause(id: number) {
     await api.pauseTask(id);
-    await refresh();
+    await refreshAfterWrite();
   }
 
   async function resume(id: number) {
     await api.resumeTask(id);
-    await refresh();
+    await refreshAfterWrite();
   }
 
   async function remove(id: number, force = false) {
     await api.deleteTask(id, force);
-    await refresh();
+    await refreshAfterWrite();
   }
 
   async function redownload(t: TaskItem): Promise<string> {
