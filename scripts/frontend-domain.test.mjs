@@ -3,6 +3,7 @@ import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
+import { createPinia } from 'pinia';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { resolveConfig } from 'vite';
@@ -17,7 +18,8 @@ async function loadCompiledFrontendModules() {
     'src/utils/format.ts',
     'src/domain/files.ts',
     'src/domain/shares.ts',
-    // 纯任务计算验证：提供轻量 api 替身即可测试 domain/tasks
+    'src/domain/tasks.ts',
+    'src/stores/tasks.ts',
   ];
   for (const rel of files) {
     const srcPath = join(repoRoot, rel);
@@ -25,7 +27,10 @@ async function loadCompiledFrontendModules() {
     const rewritten = raw
       .replace(/from '@\/types'/g, `from '${pathToFileURL(join(outRoot, 'src/types/index.mjs')).href}'`)
       .replace(/from '@\/constants'/g, `from '${pathToFileURL(join(outRoot, 'src/constants/index.mjs')).href}'`)
-      .replace(/from '@\/utils\/format'/g, `from '${pathToFileURL(join(outRoot, 'src/utils/format.mjs')).href}'`);
+      .replace(/from '@\/utils\/format'/g, `from '${pathToFileURL(join(outRoot, 'src/utils/format.mjs')).href}'`)
+      .replace("from '@/api'", "from '../api/index.mjs'")
+      .replace(/from '(pinia|vue)'/g, (_, name) =>
+        `from '${import.meta.resolve(name)}'`);
     const result = ts.transpileModule(rewritten, {
       compilerOptions: {
         target: ts.ScriptTarget.ES2022,
@@ -40,32 +45,19 @@ async function loadCompiledFrontendModules() {
   await mkdir(join(outRoot, 'src-tauri'));
   await copyFile(join(repoRoot, 'src-tauri/backend-defaults.json'), join(outRoot, 'src-tauri/backend-defaults.json'));
 
-  // 编译 domain/tasks.ts 并把 `@/api` 指向测试桩
   const apiStubPath = join(outRoot, 'src/api/index.mjs');
   await mkdir(dirname(apiStubPath), { recursive: true });
   await writeFile(apiStubPath, 'export const api = {};\n', 'utf8');
 
-  const tasksRaw = await readFile(join(repoRoot, 'src/domain/tasks.ts'), 'utf8');
-  const tasksRewritten = tasksRaw
-    .replace(/from '@\/api'/g, `from '${pathToFileURL(apiStubPath).href}'`)
-    .replace(/from '@\/constants'/g, `from '${pathToFileURL(join(outRoot, 'src/constants/index.mjs')).href}'`)
-    .replace(/from '@\/types'/g, `from '${pathToFileURL(join(outRoot, 'src/types/index.mjs')).href}'`);
-  const tasksOut = join(outRoot, 'src/domain/tasks.mjs');
-  await writeFile(
-    tasksOut,
-    ts.transpileModule(tasksRewritten, {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-    }).outputText,
-    'utf8',
-  );
-
   return {
     outRoot,
+    api: (await import(pathToFileURL(apiStubPath).href)).api,
     constants: await import(pathToFileURL(join(outRoot, 'src/constants/index.mjs')).href),
     format: await import(pathToFileURL(join(outRoot, 'src/utils/format.mjs')).href),
     files: await import(pathToFileURL(join(outRoot, 'src/domain/files.mjs')).href),
     shares: await import(pathToFileURL(join(outRoot, 'src/domain/shares.mjs')).href),
-    tasks: await import(pathToFileURL(tasksOut).href),
+    tasks: await import(pathToFileURL(join(outRoot, 'src/domain/tasks.mjs')).href),
+    useTasksStore: (await import(pathToFileURL(join(outRoot, 'src/stores/tasks.mjs')).href)).useTasksStore,
   };
 }
 
@@ -116,6 +108,50 @@ test('files 领域逻辑正确分类、排序、剪枝目录树与判断预览�
       { id: 3, name: 'B', path: '/B', children: [] },
     ], 1);
     assert.deepEqual(pruned[0].children.map((x) => x.key), [3]);
+  } finally {
+    await rm(mods.outRoot, { recursive: true, force: true });
+  }
+});
+
+test('历史重下使用当前会话并保留旧 UC 记录的目录遍历', async () => {
+  const mods = await loadCompiledFrontendModules();
+  try {
+    const { redownload } = mods.useTasksStore(createPinia());
+    const calls = [];
+    const shareLink = 'https://drive.uc.cn/s/history';
+    const share = {
+      platform: 'uc', shareId: 'history', shareLink, pdirFid: null,
+      session: { stoken: 'new-share-token', ctoken: 'new-cookie-token', cookies: 'fixture=1' },
+      files: [{ fid: 'dir', file: false }],
+    };
+    Object.assign(mods.api, {
+      ucParse: async (link) => { assert.equal(link, shareLink); return share; },
+      listShareFolder: async (current, dir) => {
+        assert.equal(current, share);
+        calls.push(dir);
+        return { files: dir === 'dir'
+          ? [{ fid: 'dir', file: false }, { fid: 'child', file: false }]
+          : [{ fid: 'file', name: 'new.bin', size: 20, file: true, share_fid_token: 'new-file-token' }] };
+      },
+      ucDownload: async (body) => { calls.push(body); },
+      redownloadShare: async (id) => { calls.push(id); },
+      createTask: async (body) => { calls.push(body); },
+    });
+    const oldUc = { source: 'uc', metadata: { uc: { shareLink, fid: 'file' } } };
+    assert.equal(await redownload(oldUc), '已创建重新下载任务');
+    assert.deepEqual(calls.splice(0), ['dir', 'child', {
+      shareId: 'history', stoken: 'new-share-token', fid: 'file', shareFidToken: 'new-file-token',
+      filename: 'new.bin', size: 20, ctoken: 'new-cookie-token', cookies: 'fixture=1',
+      shareLink, parentFid: 'child',
+    }]);
+    await assert.rejects(redownload({ source: 'uc' }), /缺少原始分享链接/);
+    await assert.rejects(redownload({
+      source: 'uc', metadata: { uc: { shareLink, fid: 'missing' } },
+    }), /分享中已找不到该文件/);
+    assert.deepEqual(calls.splice(0), ['dir', 'child']);
+    assert.equal(await redownload({ source: 'quark', id: 71 }), '已重新解析官方直链并创建任务');
+    await redownload({ source: 'url', source_url: 'https://example.test/file' });
+    assert.deepEqual(calls, [71, { source: 'url', url: 'https://example.test/file' }]);
   } finally {
     await rm(mods.outRoot, { recursive: true, force: true });
   }

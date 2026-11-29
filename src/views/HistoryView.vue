@@ -11,17 +11,18 @@ import {
 } from '@phosphor-icons/vue';
 import { api } from '@/api';
 import { useClipboard } from '@/composables/useClipboard';
+import { useTasksStore } from '@/stores/tasks';
 import {
   TASK_STATUS_META,
   getTaskShareLink,
   getTaskSourceLabel,
   getTaskTitle,
-  redownloadTask,
 } from '@/domain/tasks';
 import { formatDateTime, getErrorMessage } from '@/utils/format';
 import FileIcon from '@/components/FileIcon.vue';
 import type { TaskItem } from '@/types';
 
+const tasks = useTasksStore();
 const message = useMessage();
 const dialog = useDialog();
 const { copiedKey: copiedId, copy } = useClipboard();
@@ -59,7 +60,7 @@ onActivated(load);
 
 async function reDownload(t: TaskItem) {
   try {
-    message.success(await redownloadTask(t));
+    message.success(await tasks.redownload(t));
   } catch (e) {
     message.error(getErrorMessage(e));
   }

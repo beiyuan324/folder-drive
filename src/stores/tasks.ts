@@ -69,6 +69,48 @@ export const useTasksStore = defineStore('tasks', () => {
     await refresh();
   }
 
+  async function redownload(t: TaskItem): Promise<string> {
+    if (t.source === 'quark' || t.source === 'baidu' || t.source === 'xunlei') {
+      await api.redownloadShare(t.id);
+      return '已重新解析官方直链并创建任务';
+    }
+    if (t.source === 'uc') {
+      const uc = t.metadata?.uc;
+      if (!uc?.shareLink) throw new Error('缺少原始分享链接，无法重新下载');
+      const r = await api.ucParse(uc.shareLink);
+      let f = r.files.find((x) => x.fid === uc.fid);
+      let parentFid = r.pdirFid;
+      const pending = r.files.filter((x) => !x.file).map((x) => x.fid);
+      if (uc.parentFid) pending.unshift(uc.parentFid);
+      const visited = new Set<string>();
+      while (!f && pending.length) {
+        const parent = pending.shift()!;
+        if (visited.has(parent)) continue;
+        visited.add(parent);
+        const result = await api.listShareFolder(r, parent);
+        f = result.files.find((x) => x.fid === uc.fid);
+        if (f) parentFid = parent;
+        else pending.push(...result.files.filter((x) => !x.file).map((x) => x.fid));
+      }
+      if (!f) throw new Error('分享中已找不到该文件');
+      await api.ucDownload({
+        shareId: r.shareId,
+        stoken: r.session.stoken,
+        fid: f.fid,
+        shareFidToken: f.share_fid_token,
+        filename: f.name,
+        size: f.size,
+        ctoken: r.session.ctoken,
+        cookies: r.session.cookies,
+        shareLink: r.shareLink,
+        parentFid,
+      });
+      return '已创建重新下载任务';
+    }
+    await api.createTask({ source: t.source, url: t.source_url });
+    return '已创建重新下载任务';
+  }
+
   /** 应用级串行轮询：等待上次请求完成后再安排下一次。 */
   function startPolling(interval = 2000) {
     if (polling) return;
@@ -92,5 +134,5 @@ export const useTasksStore = defineStore('tasks', () => {
     }
   }
 
-  return { tasks, loading, refresh, create, pause, resume, remove, startPolling, stopPolling };
+  return { tasks, loading, refresh, create, pause, resume, remove, redownload, startPolling, stopPolling };
 });

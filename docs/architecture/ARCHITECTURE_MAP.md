@@ -168,6 +168,7 @@ flowchart TD
   updater → UpdateGate、任务活动状态、Gopeed 生命周期
 前端视图 → Pinia / 组件组合逻辑 → API 或桌面适配
 前端视图与 store → 纯领域规则 / 类型 / 格式和设计令牌
+任务历史视图 → stores/tasks::redownload → HTTP API（领域层禁用 HTTP 导入）
 ```
 
 平台协议、任务调度/登记、文件树/磁盘、设置/加密、UI 与工具链可按上述路径分派独立修改。共享接缝为 HTTP 路由及 DTO、`AppState` 装配、迁移事务、入口配置和设计令牌。涉及接缝时由契约所属模块先提交接口或契约测试，调用方再接入，避免并发修改共享文件。Rust 检查守住已经修复的依赖边界，其他 Rust 引用以源码和编译接口核查。
@@ -179,5 +180,5 @@ flowchart TD
 | 网盘适配与应用编排同模块，造成两个依赖环 | `routes/shares.rs` 既经 `cloud/mod.rs` 调用 `tasks.create`，任务同步又调用 `cloud::uc`。`settings.rs` 调用 `cloud::platform_name`，原网盘编排又读 settings | Batch 9 拆出 `share_downloads`。保留 `/api/uc/*` 与 `/api/cloud/*` 两组协议和请求格式，以及被 `tests/cloud_downloads.rs` 使用的适配器接口 |
 | 文件域和迁移编排同目录 | 基线 `files/storage.rs` 通过 `AppState.tasks` 判断并迁移任务。`tasks/{mod,sync}.rs` 又消费 `files` 查询和登记能力 | Batch 10 将跨领域迁移上移，由各表所有者参与同一事务 |
 | 端口发现和 Vite 固定代理并存 | `api/client.ts::detectBase` 探测实际服务，Vite 相对 `/api` 代理到默认端口。仓库内正常调用使用绝对地址。代理的仓库外调试消费者待确认 | Batch 12 将默认端口范围归入 `src-tauri/backend-defaults.json`。Rust 契约测试覆盖冲突回退及 `server.port`，前端测试核对探测范围及代理目标 |
-| 公共网盘 API 与 UC 专用 API | `api/index.ts` 按平台选择端点，`cloud::uc` 特有会话 Cookie、探测、重签和错误语义 | 保留独立端点及持久化格式。统一通用编排须先补 UC 成功、过期与重签夹具 |
+| 公共网盘 API 与 UC 专用 API | `api/index.ts` 按平台选择端点，`cloud::uc` 特有会话 Cookie、探测、重签和错误语义 | 保留独立端点及持久化格式。Batch 13 将历史重下移入 `stores/tasks.ts` 并验证旧 UC 记录仍能遍历目录。统一后端编排前须补 UC 协议夹具 |
 | 发布前门禁与日常集成门禁 | 基线 `release.yml` 只由 tag 或手动调用 | Batch 11 将 Windows 验证收口到 `.github/actions/windows-checks/action.yml`，由 `ci.yml` 和 `release.yml` 调用。托管 runner 待首次执行 |

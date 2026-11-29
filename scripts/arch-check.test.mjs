@@ -61,6 +61,21 @@ test('检出 utils 反向导入 stores 跨层依赖', async () => {
   }
 });
 
+test('领域规则不能直接依赖 HTTP 接口', async () => {
+  const dir = await createFixtureRepo({
+    'src/api/index.ts': 'export const api = {};\n',
+    'src/domain/tasks.ts': "import { api } from '@/api';\nvoid api;\n",
+    'src/stores/tasks.ts': "import { api } from '@/api';\nvoid api;\n",
+  });
+  try {
+    const { violations } = runArchChecks(dir);
+    assert.equal(violations.length, 1);
+    assert.match(violations[0], /^\[frontend-layering\] src\/domain\/tasks\.ts/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('检出前端同层模块循环依赖', async () => {
   const dir = await createFixtureRepo({
     'src/utils/a.ts': "import { b } from './b';\nexport const a = () => b();\n",

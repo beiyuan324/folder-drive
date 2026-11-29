@@ -11,7 +11,7 @@ const ALLOWED_LAYERS = {
   styles: new Set(['types', 'constants', 'styles']),
   services: new Set(['types', 'constants', 'utils', 'services']),
   api: new Set(['types', 'constants', 'utils', 'services', 'api']),
-  domain: new Set(['types', 'constants', 'utils', 'api', 'domain']),
+  domain: new Set(['types', 'constants', 'utils', 'domain']),
   stores: new Set(['types', 'constants', 'utils', 'services', 'api', 'domain', 'stores']),
   composables: new Set([
     'types',
