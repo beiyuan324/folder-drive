@@ -1,14 +1,12 @@
 //! 文件服务：文件系统为事实源，SQLite 只存元数据缓存。
 //! 唯一拥有 `files` 表读写职责。
 
-pub mod storage;
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::backend::db::lock_db;
 use crate::backend::error::{ApiError, ApiResult};
@@ -52,6 +50,37 @@ impl FileRow {
 
 fn io_error(err: std::io::Error) -> ApiError {
     ApiError::from_io(&err)
+}
+
+pub(super) fn clear_index_in_tx(tx: &Transaction<'_>) -> ApiResult<()> {
+    tx.execute("DELETE FROM files", [])
+        .map_err(ApiError::from_db)?;
+    Ok(())
+}
+
+pub(super) fn rebase_paths_in_tx(tx: &Transaction<'_>, old_root: &str, to: &Path) -> ApiResult<()> {
+    let rows = {
+        let mut stmt = tx
+            .prepare("SELECT id, path FROM files")
+            .map_err(ApiError::from_db)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(ApiError::from_db)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(ApiError::from_db)?
+    };
+    for (id, path) in rows {
+        if let Some(relative) = relative_suffix(old_root, &path) {
+            tx.execute(
+                "UPDATE files SET path = ?1 WHERE id = ?2",
+                params![norm_path(&to.join(relative)), id],
+            )
+            .map_err(ApiError::from_db)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn get_row(db: &Connection, id: i64) -> Option<FileRow> {

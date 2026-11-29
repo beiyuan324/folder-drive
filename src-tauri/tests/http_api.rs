@@ -233,6 +233,72 @@ async fn share_routes_keep_platform_specific_request_errors() {
 }
 
 #[tokio::test]
+async fn storage_migration_rolls_back_all_owners_on_setting_failure() {
+    let app = LocalApp::start("migration-rollback").await;
+    let old = app.state.storage.get();
+    let (status, directory) = app
+        .json(
+            Method::POST,
+            "/api/dirs",
+            Some(json!({ "name": "keep-dir", "parent": "root" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let id = directory["id"].as_i64().unwrap();
+    let task_dir = old.join("offline/task-1");
+    std::fs::create_dir_all(&task_dir).unwrap();
+    std::fs::write(task_dir.join("payload"), b"keep").unwrap();
+    {
+        let db = app.state.db.lock().unwrap();
+        db.execute(
+            "INSERT INTO tasks (id, status, target_dir, created_at, updated_at)
+             VALUES (1, 'done', ?1, '', '')",
+            [task_dir.to_str().unwrap()],
+        )
+        .unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER reject_storage_setting BEFORE INSERT ON settings
+             WHEN NEW.key = 'storage_dir' BEGIN SELECT RAISE(ABORT, 'test failure'); END;",
+        )
+        .unwrap();
+    }
+
+    let target = app.root.join("target");
+    let (status, _) = app
+        .json(
+            Method::PUT,
+            "/api/settings/storage-dir",
+            Some(json!({ "dir": target, "moveFiles": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(app.state.storage.get(), old);
+    assert_eq!(std::fs::read(task_dir.join("payload")).unwrap(), b"keep");
+    assert!(target.read_dir().unwrap().next().is_none());
+    let db = app.state.db.lock().unwrap();
+    let path: String = db
+        .query_row("SELECT path FROM files WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(PathBuf::from(path), old.join("keep-dir"));
+    let path: String = db
+        .query_row("SELECT target_dir FROM tasks WHERE id = 1", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(PathBuf::from(path), task_dir);
+    let count: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM settings WHERE key = 'storage_dir'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
 async fn storage_switch_update_gate_cookies_and_history() {
     let app = LocalApp::start("gate").await;
 

@@ -22,6 +22,7 @@ pub mod models;
 pub mod routes;
 pub mod settings;
 mod share_downloads;
+mod storage_migration;
 pub mod tasks;
 pub mod update_gate;
 pub mod util;

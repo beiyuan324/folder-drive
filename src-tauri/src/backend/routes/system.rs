@@ -8,7 +8,7 @@ use axum::Json;
 use serde_json::{json, Value};
 
 use crate::backend::error::ApiResult;
-use crate::backend::files;
+use crate::backend::storage_migration;
 use crate::backend::AppState;
 
 use super::BodyJson;
@@ -64,7 +64,7 @@ pub async fn set_storage_dir(
         .map(|v| v != &Value::Bool(false))
         .unwrap_or(true);
 
-    let result = files::storage::switch_storage_dir(&state, raw, move_files).await?;
+    let result = storage_migration::switch_storage_dir(&state, raw, move_files).await?;
     let mut payload = settings_payload(&state);
     if let Some(obj) = payload.as_object_mut() {
         obj.insert("changed".to_string(), json!(result.changed));

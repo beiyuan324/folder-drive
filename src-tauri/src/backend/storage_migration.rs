@@ -10,29 +10,27 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 
 use crate::backend::config::Storage;
 use crate::backend::db::lock_db;
 use crate::backend::error::{ApiError, ApiResult};
-use crate::backend::settings;
 use crate::backend::util::{
     canonical_path, norm_path, now_ms, random_hex, relative_suffix, resolve_path,
 };
 use crate::backend::winutil::is_symlink_or_reparse;
 use crate::backend::AppState;
-
-use super::io_error;
+use crate::backend::{files, settings};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StorageSwitchResult {
+pub(super) struct StorageSwitchResult {
     pub changed: bool,
     pub moved_files: i64,
     pub remaining_copies: usize,
 }
 
 /// 切换存储根目录入口（供 HTTP 路由薄调用）。
-pub async fn switch_storage_dir(
+pub(super) async fn switch_storage_dir(
     state: &Arc<AppState>,
     raw_dir: String,
     move_files: bool,
@@ -63,9 +61,9 @@ pub async fn switch_storage_dir(
                 "请先完成或删除未完成的下载任务，再切换存储目录",
             ));
         }
-        std::fs::create_dir_all(&target).map_err(io_error)?;
-        let current_real = canonical_path(&current).map_err(io_error)?;
-        let target = canonical_path(&target).map_err(io_error)?;
+        std::fs::create_dir_all(&target).map_err(|err| ApiError::from_io(&err))?;
+        let current_real = canonical_path(&current).map_err(|err| ApiError::from_io(&err))?;
+        let target = canonical_path(&target).map_err(|err| ApiError::from_io(&err))?;
         if current_real == target {
             return Ok(StorageSwitchResult {
                 changed: false,
@@ -93,9 +91,9 @@ pub async fn switch_storage_dir(
             .write(true)
             .create_new(true)
             .open(&probe)
-            .map_err(io_error)?;
+            .map_err(|err| ApiError::from_io(&err))?;
         drop(probe_file);
-        std::fs::remove_file(&probe).map_err(io_error)?;
+        std::fs::remove_file(&probe).map_err(|err| ApiError::from_io(&err))?;
 
         let (moved_files, remaining_copies) = if move_files {
             move_storage_dir(&worker, &current, &target, &setting)?
@@ -118,11 +116,10 @@ fn switch_without_moving(
     target: &Path,
     setting: &str,
 ) -> ApiResult<(i64, usize)> {
-    std::fs::create_dir_all(target.join("offline")).map_err(io_error)?;
+    std::fs::create_dir_all(target.join("offline")).map_err(|err| ApiError::from_io(&err))?;
     let mut conn = lock_db(db)?;
     let tx = conn.transaction().map_err(ApiError::from_db)?;
-    tx.execute("DELETE FROM files", [])
-        .map_err(ApiError::from_db)?;
+    files::clear_index_in_tx(&tx)?;
     settings::set_storage_dir_in_tx(&tx, setting)?;
     tx.commit().map_err(ApiError::from_db)?;
     storage.set(target.to_path_buf());
@@ -131,7 +128,7 @@ fn switch_without_moving(
 
 /// 先按磁盘清单复制，再原子切换路径和设置；提交前失败时撤销本次复制。
 /// 返回文件数及未能清理的旧副本数。耗时 I/O 不持有数据库锁。
-pub fn move_storage_dir(
+fn move_storage_dir(
     state: &AppState,
     from: &Path,
     to: &Path,
@@ -145,7 +142,11 @@ pub fn move_storage_dir(
         return Err(ApiError::bad_request("新旧存储目录不能相同或互相包含"));
     }
 
-    if std::fs::read_dir(to).map_err(io_error)?.next().is_some() {
+    if std::fs::read_dir(to)
+        .map_err(|err| ApiError::from_io(&err))?
+        .next()
+        .is_some()
+    {
         return Err(ApiError::bad_request(
             "迁移目标必须为空目录，以免覆盖现有文件",
         ));
@@ -155,9 +156,12 @@ pub fn move_storage_dir(
     let mut index = 0;
     while index < directories.len() {
         let relative = directories[index].clone();
-        for entry in std::fs::read_dir(from.join(&relative)).map_err(io_error)? {
-            let entry = entry.map_err(io_error)?;
-            let metadata = std::fs::symlink_metadata(entry.path()).map_err(io_error)?;
+        for entry in
+            std::fs::read_dir(from.join(&relative)).map_err(|err| ApiError::from_io(&err))?
+        {
+            let entry = entry.map_err(|err| ApiError::from_io(&err))?;
+            let metadata =
+                std::fs::symlink_metadata(entry.path()).map_err(|err| ApiError::from_io(&err))?;
             if is_symlink_or_reparse(&metadata) {
                 return Err(ApiError::bad_request(format!(
                     "存储目录包含链接或重解析点，请先移出后迁移: {}",
@@ -194,28 +198,29 @@ pub fn move_storage_dir(
         for relative in &directories {
             let dest = to.join(relative);
             if !dest.exists() {
-                std::fs::create_dir(&dest).map_err(io_error)?;
+                std::fs::create_dir(&dest).map_err(|err| ApiError::from_io(&err))?;
                 created_dirs.push(dest);
             }
         }
         for relative in &sources {
             let source = from.join(relative);
             let dest = to.join(relative);
-            let mut input = std::fs::File::open(&source).map_err(io_error)?;
-            let before = input.metadata().map_err(io_error)?;
-            let modified = before.modified().map_err(io_error)?;
+            let mut input = std::fs::File::open(&source).map_err(|err| ApiError::from_io(&err))?;
+            let before = input.metadata().map_err(|err| ApiError::from_io(&err))?;
+            let modified = before.modified().map_err(|err| ApiError::from_io(&err))?;
             let mut output = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&dest)
-                .map_err(io_error)?;
+                .map_err(|err| ApiError::from_io(&err))?;
             created_files.push(dest);
-            let bytes = std::io::copy(&mut input, &mut output).map_err(io_error)?;
-            output.sync_all().map_err(io_error)?;
-            let after = input.metadata().map_err(io_error)?;
+            let bytes =
+                std::io::copy(&mut input, &mut output).map_err(|err| ApiError::from_io(&err))?;
+            output.sync_all().map_err(|err| ApiError::from_io(&err))?;
+            let after = input.metadata().map_err(|err| ApiError::from_io(&err))?;
             if bytes != before.len()
                 || after.len() != before.len()
-                || after.modified().map_err(io_error)? != modified
+                || after.modified().map_err(|err| ApiError::from_io(&err))? != modified
             {
                 return Err(ApiError::bad_request(format!(
                     "文件在迁移期间发生变化: {}",
@@ -227,27 +232,7 @@ pub fn move_storage_dir(
 
         let mut conn = lock_db(&state.db)?;
         let tx = conn.transaction().map_err(ApiError::from_db)?;
-        let rows = {
-            let mut stmt = tx
-                .prepare("SELECT id, path FROM files")
-                .map_err(ApiError::from_db)?;
-            let rows = stmt
-                .query_map([], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-                })
-                .map_err(ApiError::from_db)?;
-            rows.collect::<Result<Vec<_>, _>>()
-                .map_err(ApiError::from_db)?
-        };
-        for (id, path) in rows {
-            if let Some(relative) = relative_suffix(&old_root, &path) {
-                tx.execute(
-                    "UPDATE files SET path = ?1 WHERE id = ?2",
-                    params![norm_path(&to.join(relative)), id],
-                )
-                .map_err(ApiError::from_db)?;
-            }
-        }
+        files::rebase_paths_in_tx(&tx, &old_root, to)?;
         state.tasks.migrate_task_paths_in_tx(&tx, &old_root, to)?;
         settings::set_storage_dir_in_tx(&tx, setting)?;
         tx.commit().map_err(ApiError::from_db)?;

@@ -131,6 +131,23 @@ test('检出网盘适配器对任务和应用状态的反向依赖', async () =>
   }
 });
 
+test('检出文件域反向依赖和迁移编排跨层访问文件表', async () => {
+  const dir = await createFixtureRepo({
+    'src-tauri/src/backend/files/mod.rs': 'use crate::backend::tasks;\n',
+    'src-tauri/src/backend/files/index.rs': 'fn f() { let _ = "UPDATE files SET path = ?1"; }\n',
+    'src-tauri/src/backend/storage_migration.rs': 'fn f() { let _ = "DELETE FROM files"; }\n',
+  });
+  try {
+    const violations = runArchChecks(dir).violations;
+    assert.deepEqual(violations.map((v) => v.split(':')[0]).sort(), [
+      '[rust-files-boundary] src-tauri/src/backend/files/mod.rs',
+      '[rust-table-ownership] src-tauri/src/backend/storage_migration.rs',
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('检出 package.json 与 tauri.conf.json 版本号不一致', async () => {
   const dir = await createFixtureRepo({
     'src-tauri/tauri.conf.json': JSON.stringify({ version: '2.3.4' }),

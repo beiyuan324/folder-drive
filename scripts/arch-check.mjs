@@ -422,6 +422,13 @@ function checkRust(rootDir, violations) {
       );
     }
 
+    if (relPath.startsWith('src-tauri/src/backend/files/') &&
+        /\b(?:backend|super)\s*::\s*(?:\{[^;]*?\b)?(?:AppState|tasks|storage_migration)\b/.test(code)) {
+      violations.push(
+        `[rust-files-boundary] ${relPath}: 文件域不能依赖应用状态、任务或存储迁移编排`,
+      );
+    }
+
     // 1. SQL 表所有权
     for (const match of code.matchAll(tableRegex)) {
       const table = match[1];
