@@ -7,11 +7,11 @@ use axum::http::StatusCode;
 use axum::Json;
 use serde_json::{json, Value};
 
-use crate::backend::cloud;
 use crate::backend::db::lock_db;
 use crate::backend::error::{ApiError, ApiResult};
 use crate::backend::models::TaskDto;
 use crate::backend::settings;
+use crate::backend::share_downloads;
 use crate::backend::AppState;
 
 use super::BodyJson;
@@ -52,14 +52,18 @@ pub async fn cloud_parse(
         .as_str()
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| ApiError::bad_request("缺少分享链接"))?;
-    Ok(Json(cloud::parse_cloud_share(&state, link).await?))
+    Ok(Json(
+        share_downloads::parse_cloud_share(&state, link).await?,
+    ))
 }
 
 pub async fn cloud_list_folder(
     State(state): State<Arc<AppState>>,
     BodyJson(mut body): BodyJson,
 ) -> ApiResult<Json<Value>> {
-    Ok(Json(cloud::list_cloud_folder(&state, &mut body).await?))
+    Ok(Json(
+        share_downloads::list_cloud_folder(&state, &mut body).await?,
+    ))
 }
 
 pub async fn cloud_download(
@@ -68,7 +72,7 @@ pub async fn cloud_download(
 ) -> ApiResult<(StatusCode, Json<TaskDto>)> {
     Ok((
         StatusCode::CREATED,
-        Json(cloud::create_cloud_download(&state, &body).await?),
+        Json(share_downloads::create_cloud_download(&state, &body).await?),
     ))
 }
 
@@ -78,7 +82,7 @@ pub async fn cloud_redownload(
 ) -> ApiResult<(StatusCode, Json<TaskDto>)> {
     Ok((
         StatusCode::CREATED,
-        Json(cloud::redownload_cloud_task(&state, id).await?),
+        Json(share_downloads::redownload_cloud_task(&state, id).await?),
     ))
 }
 
@@ -86,14 +90,14 @@ pub async fn uc_parse(
     State(state): State<Arc<AppState>>,
     BodyJson(body): BodyJson,
 ) -> ApiResult<Json<Value>> {
-    Ok(Json(cloud::parse_uc_share(&state, &body).await?))
+    Ok(Json(share_downloads::parse_uc_share(&state, &body).await?))
 }
 
 pub async fn uc_list_folder(
     State(state): State<Arc<AppState>>,
     BodyJson(body): BodyJson,
 ) -> ApiResult<Json<Value>> {
-    Ok(Json(cloud::list_uc_folder(&state, &body).await?))
+    Ok(Json(share_downloads::list_uc_folder(&state, &body).await?))
 }
 
 pub async fn uc_download(
@@ -102,7 +106,7 @@ pub async fn uc_download(
 ) -> ApiResult<(StatusCode, Json<TaskDto>)> {
     Ok((
         StatusCode::CREATED,
-        Json(cloud::create_uc_download(&state, &body).await?),
+        Json(share_downloads::create_uc_download(&state, &body).await?),
     ))
 }
 

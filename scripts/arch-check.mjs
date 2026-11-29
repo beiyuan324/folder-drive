@@ -415,6 +415,13 @@ function checkRust(rootDir, violations) {
     const relPath = toPosix(relative(rootDir, absPath));
     const code = stripRustComments(readFileSync(absPath, 'utf8'));
 
+    if (relPath.startsWith('src-tauri/src/backend/cloud/') &&
+        /\b(?:backend|super)\s*::\s*(?:\{[^;]*?\b)?(?:AppState|settings|tasks|share_downloads)\b/.test(code)) {
+      violations.push(
+        `[rust-cloud-boundary] ${relPath}: 网盘适配器不能依赖应用状态、设置、任务或分享编排`,
+      );
+    }
+
     // 1. SQL 表所有权
     for (const match of code.matchAll(tableRegex)) {
       const table = match[1];

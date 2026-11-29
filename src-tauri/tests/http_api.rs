@@ -186,6 +186,53 @@ async fn files_crud_upload_search_tree_and_range_download() {
 }
 
 #[tokio::test]
+async fn share_routes_keep_platform_specific_request_errors() {
+    let app = LocalApp::start("share-errors").await;
+    for (path, payload, status, message) in [
+        (
+            "/api/cloud/parse",
+            json!({ "shareLink": " " }),
+            StatusCode::BAD_REQUEST,
+            "缺少分享链接",
+        ),
+        (
+            "/api/cloud/download",
+            json!({ "platform": "uc" }),
+            StatusCode::BAD_REQUEST,
+            "不支持的网盘类型",
+        ),
+        (
+            "/api/cloud/redownload/999",
+            Value::Null,
+            StatusCode::NOT_FOUND,
+            "任务不存在",
+        ),
+        (
+            "/api/uc/parse",
+            json!({}),
+            StatusCode::BAD_REQUEST,
+            "缺少分享链接",
+        ),
+        (
+            "/api/uc/list-folder",
+            json!({ "shareId": "abc", "session": {} }),
+            StatusCode::BAD_REQUEST,
+            "缺少目录参数",
+        ),
+        (
+            "/api/uc/download",
+            json!({ "shareId": "abc" }),
+            StatusCode::BAD_REQUEST,
+            "缺少下载参数",
+        ),
+    ] {
+        let (actual, body) = app.json(Method::POST, path, Some(payload)).await;
+        assert_eq!(actual, status, "{path}: {body}");
+        assert_eq!(body["error"], message, "{path}");
+    }
+}
+
+#[tokio::test]
 async fn storage_switch_update_gate_cookies_and_history() {
     let app = LocalApp::start("gate").await;
 

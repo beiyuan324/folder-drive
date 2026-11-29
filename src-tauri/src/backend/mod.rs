@@ -21,6 +21,7 @@ pub mod gopeed;
 pub mod models;
 pub mod routes;
 pub mod settings;
+mod share_downloads;
 pub mod tasks;
 pub mod update_gate;
 pub mod util;

@@ -57,3 +57,9 @@
 2. **`localStorage` 键名**：当前沿用历史键名 `ucd2-theme`、`ucd2-auto-update`、`ucd2-view` 以保留升级用户偏好；若未来需要重命名为 `folder-drive-*`，需配合一次性读取回退迁移。
 3. **UC 历史重下接口**：当前夸克/百度/迅雷走后端 `POST /api/cloud/redownload/:id`，UC 仍由前端遍历子目录并调用 `ucParse`/`ucDownload`。后续可评估是否将 UC 也并入统一后端重下接口。
 4. **原生托盘导航方式**：`lib.rs` 托盘菜单「下载管理」当前使用 `window.eval("location.hash = '#/downloads'")`，后续可考虑改为 Tauri 事件通知 Vue Router。
+
+## ADR-008 分享应用编排与网盘适配器分离（2026-11-29）
+
+`share_downloads` 持有分享请求、历史重下和任务创建的编排，`cloud` 持有外部会话及平台协议。保留现状会让 `settings` 和 `tasks` 与适配器形成循环。将编排塞进 Axum 路由会把服务流程移到 HTTP 边界。提取到现有后端的私有模块可保持路由薄层，并维持一个协议实现。
+
+`/api/uc/*` 继续使用独立请求、会话和错误契约，`/api/cloud/*` 的通用入口继续拒绝 UC。两者仍由原前端调用。`cloud::{parse_link,parse,list_folder,resolve}` 由官方协议集成测试直接调用。现有架构脚本检查 `cloud/*` 对应用状态、设置、任务和编排的直接路径引用。增加 UC 成功和续签夹具后，再评估能否合并重下流程。

@@ -72,3 +72,23 @@
 | Rust 静态检查 | `cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings` | 通过（exit 0，基线 4 处 error 已全清零） |
 | Rust 单元与 HTTP 契约测试 | `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --test dependency_replacements --test http_api` | 通过（16 lib + 1 dependency_replacements + 3 http_api，共 20 项全过） |
 | 官方网盘与 Gopeed 集成测试 | `npm run test:cloud` | 12/12 全部通过（真实 `gopeed-web.exe`，13 次文件请求，10.00s） |
+
+## 从当前主干接续（2026-11-29）
+
+- 基线 `5fec7ba07249d23b9dbf89a14208541d7f8775c5` 已包含上面的九批。新增治理分支为 `codex/architecture-governance`。精确提交及回退范围可用 `git log --reverse --oneline 5fec7ba..HEAD` 核对。
+- 隔离 worktree 使用锁文件新装 npm 依赖，从本地复制匹配清单 SHA-256 的 Gopeed。基线 `npm run check`、`npm run check:arch`（40 个前端、32 个 Rust 文件）、`npm test`（15）、`npm run build`（4,277 模块）、`cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check`、`cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings` 均通过。`cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --test dependency_replacements --test http_api` 通过 20 项。`npm run test:cloud` 通过 12 项并观测 13 次文件请求。MSVC 链接信息产生 `linker_messages` 警告，退出正常。
+
+### Batch 9 网盘适配器与应用编排
+
+- 增加平台专用错误的 HTTP 契约测试，移动实现前 1/1 通过（6 个请求）。迁移 7 个路由调用，移出 `cloud` 的编排实现，保留平台 API 和现有持久化。增设反向依赖守护的正反例。
+- 独立复审使用基线抽取后的函数体和路由差异核对。修正了两处格式及一个移动后未使用的 import。验收 `fmt`、严格 Clippy、架构检查均通过，Node 16/16，Rust 单元/兼容/HTTP 21/21，网盘集成 12/12（13 次文件请求）。UC 的真实上游成功及重签不在当前夹具内。
+
+### 接续任务池
+
+| 优先级 | 证据与收益 | 状态及依赖 |
+| --- | --- | --- |
+| 高 | `files/storage.rs` 经 `AppState.tasks` 读写任务，任务又查询/登记文件。将迁移编排移到领域上游 | Batch 10。先补数据库失败回滚基线，再迁移入口与 SQL 所有权 |
+| 高 | `release.yml` 只在标签或手动发布时运行检查，架构门禁无法保护日常集成 | 复用既有 Windows 验证步骤并增加常规 CI 入口。先确认可复用 workflow 的依赖下载和发布权限 |
+| 中 | Rust 默认端口与 `src/constants/index.ts` 的浏览器探测成对配置，Vite 另外提供固定开发代理 | 先加成对契约检查。保留调试代理，待确认仓库外消费者后再决定是否移除 |
+| 待补证 | UC 的分享、目录、探测和重签与通用网盘有真实行为差异 | 用隔离夹具覆盖 UC 成功、失败和旧元数据后再评估收口。真实账号、验证码、签名安装留作联机/桌面验收 |
+| 待产品决策 | ADR 中列出的破坏性变更及兼容接口移除 | 保留已建立的入口和历史字段 |

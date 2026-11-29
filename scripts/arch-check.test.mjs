@@ -113,6 +113,24 @@ test('检出 Rust 跨层 SQL 表访问与底层原语越界', async () => {
   }
 });
 
+test('检出网盘适配器对任务和应用状态的反向依赖', async () => {
+  const dir = await createFixtureRepo({
+    'src-tauri/src/backend/cloud/mod.rs': 'use crate::backend::{AppState, tasks::TaskService};\n',
+    'src-tauri/src/backend/cloud/quark.rs': 'use super::super::settings;\n',
+    'src-tauri/src/backend/cloud/uc.rs': 'use super::cookies;\n',
+    'src-tauri/src/backend/share_downloads.rs': 'use super::{cloud, settings, tasks};\n',
+  });
+  try {
+    const violations = runArchChecks(dir).violations;
+    assert.deepEqual(violations.map((v) => v.split(':')[0]).sort(), [
+      '[rust-cloud-boundary] src-tauri/src/backend/cloud/mod.rs',
+      '[rust-cloud-boundary] src-tauri/src/backend/cloud/quark.rs',
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('检出 package.json 与 tauri.conf.json 版本号不一致', async () => {
   const dir = await createFixtureRepo({
     'src-tauri/tauri.conf.json': JSON.stringify({ version: '2.3.4' }),

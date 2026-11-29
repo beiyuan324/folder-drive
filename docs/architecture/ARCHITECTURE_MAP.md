@@ -139,3 +139,45 @@ flowchart TD
 3. **跨层与大文件熵增**：`routes.rs`（1,327 行）、`tasks.rs`（1,132 行）、`FileManager.vue`（1,136 行）、`Downloads.vue`（772 行）、`cloud.rs`（747 行）、`files.rs`（809 行）承担过多职责。
 4. **前端静默异常与事务缺失**：`FileManager.vue` 多处操作（新建目录、重命名、移动、拖拽上传）及 `Downloads.vue`（暂停、继续、删除、清空已完成）缺少 `try/catch` 错误提示；`files.rs::rename` 修改父子多行路径未使用 SQLite 事务。
 5. **路由上传临时文件残留**：`routes.rs::upload_files` 在批量注册中途失败时，未清理已写入 `tmp/` 的其余临时文件。
+
+## 6. 当前主干复勘（基线 `5fec7ba`，2026-11-29）
+
+前五节保留上一轮的历史对照。本节记录从现有入口重新核对的运行边界及后续目标。模块所有者为职责归属，交叉修改以公开契约和集成测试为准。
+
+| 入口及实际调用方 | 权威模块、公开契约和派生状态 | 证据边界 |
+| --- | --- | --- |
+| `src-tauri/src/main.rs` → `lib.rs::run/start_backend`，以及浏览器开发的 `scripts/dev.mjs` → `examples/folder-drive-server.rs` | `backend/mod.rs::start` 装配轴，监听回环端口并写 `server.port`，预热 Gopeed，启动同步任务。`config.rs::{Paths,Storage}` 管理数据路径与活动存储根。`FOLDER_DRIVE_DATA_DIR`、`FOLDER_DRIVE_STORAGE_DIR`、`GOPEED_PATH` 在各自边界读取 | 核对了启动代码和开发进程退出测试。单实例本地契约有自动测试，真实托盘生命周期仍需桌面验收 |
+| `src/main.ts` → `App.vue` → `router/index.ts` 和 `components/AppLayout.vue` | `styles/{tokens,theme,global.css}` 持有 Naive UI 主题与全局样式。路由装载五个视图，`domain/*` 持有可独立验证的前端规则，`services/desktop.ts` 封装 Tauri 调用 | 类型、构建、领域测试已运行。键盘、拖放、托盘和主题切换需人工验收 |
+| `src/api/{index,client}.ts` → Axum `routes/mod.rs` → `routes/{system,files,tasks,shares}.rs` | Rust `models.rs` 与路由响应定义线协议，`src/types/index.ts` 是消费端投影。`api/client.ts` 持有 API 地址缓存、只读请求的网络重试，写入只尝试一次。注入地址 → Tauri 端口 → 回环探测 | `tests/http_api.rs` 锁定状态码、字段、Range 和错误。仅以类型检查约束 TS 投影，尚无完整线协议生成或全量比对 |
+| `FileManager.vue` → `stores/files.ts` → `/api/files`、`/api/tree`、`/api/search` | 磁盘持有文件内容，`files` 模块持有 SQLite 文件树视图与文件定位。前端列表与搜索是可刷新投影，store 丢弃已经过期的请求结果。切换存储根时 SQLite 保持跨表原子提交 | 本地测试覆盖文件创建、读写、树、搜索、下载和部分迁移。占用文件、真实用户目录和进程中断恢复需单独验收 |
+| `Downloads.vue`、`HistoryView.vue`、`AppLayout.vue` → 任务和历史 API | `tasks/store.rs` 写 SQLite 任务生命周期，Gopeed 持有引擎实时状态，`tasks/sync.rs` 合并状态并由 `files` 登记完成文件。`stores/tasks.ts` 持有前端轮询缓存，通知订阅实际状态变化。历史读取持久化任务 | Gopeed 夹具覆盖三个网盘的下载、暂停、恢复、登记和重下。UC 会话取链、探测、过期刷新需独立夹具 |
+| `ParseView.vue`、`HistoryView.vue`、`DriveCredentialSettings.vue` → 分享及凭据 API | `share_downloads.rs` 编排分享、凭据读取和任务创建。`cloud/*` 持有平台协议。`settings.rs` 独占 `settings` 表，`crypto.rs` 持有 AES-GCM 编解码，数据目录 `.secret` 是密钥权威。解析 session 是视图本地状态，重下读取任务定位数据并重新解析 | 自动测试覆盖加密存储、外部来源拒绝、平台错误、官方契约夹具及 Gopeed。真实账号、验证码、权限及 UC 上游成功路径仍需验收 |
+| `AppUpdateSettings.vue`、`AppUpdateNotice.vue` → `stores/updater.ts` → `services/desktop.ts` → `updater.rs` | Tauri 更新插件负责签名校验和安装，`updater.rs` 持有下载/安装状态，与任务和存储迁移共用 `update_gate.rs`。用户的自动检查偏好在本机浏览器存储中 | HTTP 写锁有契约测试。UAC、安装失败恢复和首次运行的数据接续仍需桌面验收 |
+| Axum 请求、Gopeed 退出、网盘/SQLite 失败 | `routes/mod.rs` 持有 Origin、Host、CORS 与写入守卫。API 无独立账号会话，凭据用于访问网盘。`error.rs` 定义 HTTP 错误载荷。`access_log.rs` 缓冲批写本地访问日志，Gopeed、启动和更新另有各自错误出口 | 本地夹具覆盖回环契约与外部来源拒绝，访问日志尚无保留周期或统一追踪需求 |
+| `package.json`、`Cargo.toml`、`tauri.conf.json`、`build-deps/gopeed.json`、`.github/workflows/release.yml` | npm/Cargo 锁文件控制依赖。Tauri 管 Windows 资源和更新配置，Gopeed 清单固定附件和内容哈希，CI 发布前运行架构、构建和契约检查 | 本机执行了各语言检查。签名打包、发布与真实安装分别在发布环境验收 |
+
+### 6.1 依赖方向与并行修改边界
+
+```text
+桌面宿主 / 浏览器开发入口 → backend 装配 → HTTP 路由
+  shares → share_downloads → cloud、settings、tasks
+  tasks → cloud::uc、settings、gopeed、files
+  files → 文件系统、SQLite 文件索引
+  settings → cloud 的平台校验、SQLite 设置、crypto
+  存储迁移编排 → files、tasks、settings、UpdateGate
+  updater → UpdateGate、任务活动状态、Gopeed 生命周期
+前端视图 → Pinia / 组件组合逻辑 → API 或桌面适配
+前端视图与 store → 纯领域规则 / 类型 / 格式和设计令牌
+```
+
+平台协议、任务调度/登记、文件树/磁盘、设置/加密、UI 与工具链可按上述路径分派独立修改。共享接缝为 HTTP 路由及 DTO、`AppState` 装配、迁移事务、入口配置和设计令牌。涉及接缝时由契约所属模块先提交接口或契约测试，调用方再接入，避免并发修改共享文件。Rust 检查守住已经修复的依赖边界，其他 Rust 引用以源码和编译接口核查。
+
+### 6.2 已证实的重复、例外与补证项
+
+| 事项 | 真实调用方与行为差异 | 处理与证据 |
+| --- | --- | --- |
+| 网盘适配与应用编排同模块，造成两个依赖环 | `routes/shares.rs` 既经 `cloud/mod.rs` 调用 `tasks.create`，任务同步又调用 `cloud::uc`。`settings.rs` 调用 `cloud::platform_name`，原网盘编排又读 settings | Batch 9 拆出 `share_downloads`。保留 `/api/uc/*` 与 `/api/cloud/*` 两组协议和请求格式，以及被 `tests/cloud_downloads.rs` 使用的适配器接口 |
+| 文件域和迁移编排同目录 | 基线 `files/storage.rs` 通过 `AppState.tasks` 判断并迁移任务。`tasks/{mod,sync}.rs` 又消费 `files` 查询和登记能力 | Batch 10 将跨领域迁移上移，由各表所有者参与同一事务 |
+| 端口发现和 Vite 固定代理并存 | `api/client.ts::detectBase` 探测实际服务，Vite 相对 `/api` 代理固定 `17210`。仓库内正常调用使用绝对地址。代理的仓库外调试消费者待确认 | 保留 Vite 开发兼容。Rust 和前端探测共同约束默认端口范围，测试守住同步 |
+| 公共网盘 API 与 UC 专用 API | `api/index.ts` 按平台选择端点，`cloud::uc` 特有会话 Cookie、探测、重签和错误语义 | 保留独立端点及持久化格式。统一通用编排须先补 UC 成功、过期与重签夹具 |
+| 发布前门禁与日常集成门禁 | `release.yml` 只由 tag 或手动调用，普通提交没有此门禁 | 将同一组 checks 复用于常规 CI，发布保留额外签名与上传步骤 |
