@@ -16,6 +16,17 @@ unsafe extern "system" {
     ) -> *mut std::ffi::c_void;
     fn TerminateProcess(process: *mut std::ffi::c_void, exit_code: u32) -> i32;
     fn CloseHandle(object: *mut std::ffi::c_void) -> i32;
+    fn CreateJobObjectW(
+        attributes: *const std::ffi::c_void,
+        name: *const u16,
+    ) -> *mut std::ffi::c_void;
+    fn SetInformationJobObject(
+        job: *mut std::ffi::c_void,
+        class: i32,
+        info: *const std::ffi::c_void,
+        size: u32,
+    ) -> i32;
+    fn AssignProcessToJobObject(job: *mut std::ffi::c_void, process: *mut std::ffi::c_void) -> i32;
 }
 
 #[cfg(windows)]
@@ -23,6 +34,78 @@ const PROCESS_TERMINATE: u32 = 0x0001;
 
 /// CREATE_NO_WINDOW：子进程不闪控制台窗口
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Default)]
+struct BasicJobLimits {
+    per_process_user_time: i64,
+    per_job_user_time: i64,
+    flags: u32,
+    minimum_working_set: usize,
+    maximum_working_set: usize,
+    active_process_limit: u32,
+    affinity: usize,
+    priority_class: u32,
+    scheduling_class: u32,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Default)]
+struct ExtendedJobLimits {
+    basic: BasicJobLimits,
+    io_counters: [u64; 6],
+    process_memory_limit: usize,
+    job_memory_limit: usize,
+    peak_process_memory_used: usize,
+    peak_job_memory_used: usize,
+}
+
+/// 主进程退出时由 Windows 关闭句柄并终止归属的下载引擎。
+#[cfg(windows)]
+pub struct ChildJob(std::os::windows::io::OwnedHandle);
+
+#[cfg(windows)]
+impl ChildJob {
+    pub fn new() -> std::io::Result<Self> {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if handle.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+        let mut limits = ExtendedJobLimits::default();
+        limits.basic.flags = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        let result = unsafe {
+            SetInformationJobObject(
+                handle.as_raw_handle(),
+                9, // JobObjectExtendedLimitInformation
+                (&limits as *const ExtendedJobLimits).cast(),
+                std::mem::size_of::<ExtendedJobLimits>() as u32,
+            )
+        };
+        if result == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(Self(handle))
+    }
+
+    pub fn assign(&self, pid: u32) -> std::io::Result<()> {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        const PROCESS_SET_QUOTA: u32 = 0x0100;
+        let process = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_SET_QUOTA, 0, pid) };
+        if process.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let process = unsafe { OwnedHandle::from_raw_handle(process) };
+        if unsafe { AssignProcessToJobObject(self.0.as_raw_handle(), process.as_raw_handle()) } == 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
 
 /// 直接强杀指定 pid（尽力而为：进程不存在/权限不足时静默失败）
 #[cfg(windows)]
@@ -153,5 +236,18 @@ mod tests {
             strip_verbatim(Path::new(r"D:\normal\path")),
             Path::new(r"D:\normal\path")
         );
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn recycle_bin_moves_file_with_apostrophe_in_name() {
+        let path = std::env::temp_dir().join(format!(
+            "folder-drive-recycle-'{}-{}.txt",
+            std::process::id(),
+            crate::backend::util::random_u64()
+        ));
+        std::fs::write(&path, b"recycle-test").unwrap();
+        super::move_to_recycle_bin(&path).await.unwrap();
+        assert!(!path.exists(), "回收站操作报告成功但文件仍在原位置");
     }
 }

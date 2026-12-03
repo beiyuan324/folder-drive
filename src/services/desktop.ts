@@ -14,11 +14,12 @@ export function isReleaseDesktop(): boolean {
 }
 
 export async function getServerPort(): Promise<number | null> {
+  if (!isTauri()) return null;
   try {
     const port = await invoke<number>('get_server_port');
     return port > 0 ? port : null;
-  } catch {
-    return null;
+  } catch (error) {
+    throw new Error(String(error));
   }
 }
 

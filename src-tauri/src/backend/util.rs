@@ -166,26 +166,51 @@ pub fn canonical_path(path: &Path) -> std::io::Result<PathBuf> {
 /// 判断 target 是否位于 root 内（大小写不敏感，Windows 语义）。
 /// 返回 target 相对 root 的后缀（target==root 时为 ""）。
 pub fn relative_suffix(root: &str, target: &str) -> Option<String> {
-    let r = norm_str(root).trim_end_matches('/').to_lowercase();
-    let t = norm_str(target).to_lowercase();
-    if r.is_empty() {
+    let root = norm_str(root);
+    let root = root.trim_end_matches('/');
+    if root.is_empty() {
         return Some(target.to_string());
     }
-    if t == r {
-        return Some(String::new());
+    let mut remaining = Some(target);
+    for component in root.split('/') {
+        let part = remaining?;
+        let (actual, next) = match part.find(['/', '\\']) {
+            Some(index) => (&part[..index], Some(&part[index + 1..])),
+            None => (part, None),
+        };
+        if component.to_lowercase() != actual.to_lowercase() {
+            return None;
+        }
+        remaining = next;
     }
-    if t.starts_with(&r) && t.as_bytes().get(r.len()) == Some(&b'/') {
-        Some(target[r.len() + 1..].to_string())
-    } else {
-        None
-    }
+    Some(remaining.unwrap_or("").to_string())
 }
 
-/// 防止路径穿越：确保目标仍在根目录内（EPERM → 400）
+/// 检查实际路径及最近的已存在父目录，防止重解析点指向存储根目录之外。
 pub fn assert_inside(root: &Path, target: &Path) -> ApiResult<()> {
-    let r = &root.to_string_lossy();
-    let t = &target.to_string_lossy();
-    if relative_suffix(r, t).is_none() {
+    let relative = relative_suffix(&norm_path(root), &norm_path(target))
+        .ok_or_else(|| ApiError::bad_request("非法路径"))?;
+    if Path::new(&relative)
+        .components()
+        .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return Err(ApiError::bad_request("非法路径"));
+    }
+    let root = canonical_path(root).map_err(|err| ApiError::from_io(&err))?;
+    let mut existing = target;
+    loop {
+        match std::fs::symlink_metadata(existing) {
+            Ok(_) => break,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                existing = existing
+                    .parent()
+                    .ok_or_else(|| ApiError::bad_request("非法路径"))?;
+            }
+            Err(err) => return Err(ApiError::from_io(&err)),
+        }
+    }
+    let existing = canonical_path(existing).map_err(|err| ApiError::from_io(&err))?;
+    if relative_suffix(&norm_path(&root), &norm_path(&existing)).is_none() {
         return Err(ApiError::bad_request("非法路径"));
     }
     Ok(())
@@ -355,25 +380,18 @@ pub struct DirEntryInfo {
 
 /// 目录扫描：返回 [{name, isDir, size}]，跳过隐藏文件，目录优先 + 名称排序。
 /// 目录 size 恒为 0 —— 不递归计算子树大小（性能决策，见 HANDOVER）。
-pub fn scan_dir(dir_path: &Path) -> Vec<DirEntryInfo> {
+pub fn scan_dir(dir_path: &Path) -> std::io::Result<Vec<DirEntryInfo>> {
     let mut out = Vec::new();
-    let entries = match std::fs::read_dir(dir_path) {
-        Ok(e) => e,
-        Err(_) => return out,
-    };
-    for e in entries.flatten() {
+    let entries = std::fs::read_dir(dir_path)?;
+    for e in entries {
+        let e = e?;
         let name = e.file_name().to_string_lossy().to_string();
         if name.starts_with('.') {
             continue;
         }
-        let mut size = 0u64;
-        let mut is_dir = false;
-        if let Ok(ft) = e.file_type() {
-            is_dir = ft.is_dir();
-            if ft.is_file() {
-                size = e.metadata().map(|m| m.len()).unwrap_or(0);
-            }
-        }
+        let ft = e.file_type()?;
+        let is_dir = ft.is_dir();
+        let size = if ft.is_file() { e.metadata()?.len() } else { 0 };
         out.push(DirEntryInfo { name, is_dir, size });
     }
     out.sort_by(|a, b| match (a.is_dir, b.is_dir) {
@@ -381,29 +399,36 @@ pub fn scan_dir(dir_path: &Path) -> Vec<DirEntryInfo> {
         (false, true) => std::cmp::Ordering::Greater,
         _ => a.name.cmp(&b.name),
     });
-    out
+    Ok(out)
 }
 
-/// 递归收集目录下所有文件的绝对路径
-pub fn walk_files(dir: &Path) -> Vec<PathBuf> {
+/// 收集文件与由内向外排列的目录，用于仅清理已扫描的空目录。
+pub fn walk_files(dir: &Path) -> std::io::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     let mut list = Vec::new();
-    walk_inner(dir, &mut list);
-    list
+    let mut dirs = Vec::new();
+    walk_inner(dir, &mut list, &mut dirs)?;
+    Ok((list, dirs))
 }
 
-fn walk_inner(dir: &Path, list: &mut Vec<PathBuf>) {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(_) => return,
-    };
-    for e in entries.flatten() {
+fn walk_inner(dir: &Path, list: &mut Vec<PathBuf>, dirs: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
         let p = e.path();
-        if p.is_dir() {
-            walk_inner(&p, list);
-        } else if p.is_file() {
+        let metadata = std::fs::symlink_metadata(&p)?;
+        if super::winutil::is_symlink_or_reparse(&metadata) {
+            return Err(std::io::Error::other(format!(
+                "下载目录包含链接或重解析点: {}",
+                p.display()
+            )));
+        }
+        if metadata.is_dir() {
+            walk_inner(&p, list, dirs)?;
+        } else if metadata.is_file() {
             list.push(p);
         }
     }
+    dirs.push(dir.to_path_buf());
+    Ok(())
 }
 
 #[cfg(test)]
@@ -464,5 +489,20 @@ mod tests {
             Some(r"sub\a.txt".to_string())
         );
         assert_eq!(relative_suffix(r"C:\Root", r"C:\Root2\a.txt"), None);
+        assert_eq!(
+            relative_suffix("C:/İ", "c:/İ/file.txt"),
+            Some("file.txt".to_string())
+        );
+    }
+
+    #[test]
+    fn directory_read_failures_are_not_empty_results() {
+        let missing = std::env::temp_dir().join(format!(
+            "folder-drive-missing-directory-{}-{}",
+            std::process::id(),
+            super::random_u64()
+        ));
+        assert!(super::scan_dir(&missing).is_err());
+        assert!(super::walk_files(&missing).is_err());
     }
 }

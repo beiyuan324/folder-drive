@@ -20,8 +20,8 @@ use crate::backend::error::{ApiError, ApiResult};
 use crate::backend::files::{self, RenamePatch};
 use crate::backend::models::{FileDto, ParentRef, TreeNode};
 use crate::backend::util::{
-    basename_of, encode_uri_component, is_previewable, json_field_string, mime_of, now_ms,
-    random_hex,
+    assert_inside, basename_of, encode_uri_component, is_previewable, json_field_string, mime_of,
+    now_ms, random_hex,
 };
 use crate::backend::AppState;
 
@@ -152,6 +152,7 @@ pub async fn download_file(
         return Err(ApiError::bad_request("目录不可下载"));
     }
     let path = PathBuf::from(&row.path);
+    assert_inside(&state.storage.get(), &path)?;
     if !path.exists() {
         return Err(ApiError::not_found("文件在磁盘上不存在"));
     }
@@ -352,6 +353,7 @@ pub async fn upload_tmp(
     mut multipart: Multipart,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let mut saved: Option<(PathBuf, String)> = None;
+    let mut cleanup = TempCleanup(Vec::new());
     while let Some(mut field) = multipart
         .next_field()
         .await
@@ -363,6 +365,7 @@ pub async fn upload_tmp(
                 .map(str::to_string)
                 .unwrap_or_else(|| "upload".to_string());
             let tmp = save_multipart_field(&mut field, &state.paths.data_dir, &original).await?;
+            cleanup.0.push(tmp.clone());
             saved = Some((tmp, original));
         }
     }
@@ -370,7 +373,6 @@ pub async fn upload_tmp(
         return Err(ApiError::bad_request("未收到文件"));
     };
     if !original.to_lowercase().ends_with(".torrent") {
-        let _ = std::fs::remove_file(tmp);
         return Err(ApiError::bad_request("仅支持 .torrent 文件"));
     }
     let dir = &state.paths.tmp_torrents_dir;
@@ -381,6 +383,7 @@ pub async fn upload_tmp(
         .unwrap_or_else(|| format!("{}-{}.torrent", now_ms(), random_hex(8)));
     let dest = dir.join(file_name);
     std::fs::rename(&tmp, &dest).map_err(|e| ApiError::from_io(&e))?;
+    cleanup.0.clear();
     let name = dest
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
@@ -403,6 +406,7 @@ async fn save_multipart_field(
         random_hex(8),
         basename_of(original)
     ));
+    let mut cleanup = TempCleanup(vec![path.clone()]);
     let mut file = tokio::fs::File::create(&path)
         .await
         .map_err(|e| ApiError::from_io(&e))?;
@@ -414,7 +418,6 @@ async fn save_multipart_field(
     {
         total = total.saturating_add(chunk.len() as u64);
         if total > MAX_UPLOAD_FILE_SIZE {
-            let _ = tokio::fs::remove_file(&path).await;
             return Err(ApiError::too_large("文件过大"));
         }
         file.write_all(&chunk)
@@ -422,6 +425,8 @@ async fn save_multipart_field(
             .map_err(|e| ApiError::from_io(&e))?;
     }
     file.flush().await.map_err(|e| ApiError::from_io(&e))?;
+    drop(file);
+    cleanup.0.clear();
     Ok(path)
 }
 

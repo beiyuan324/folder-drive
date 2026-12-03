@@ -44,6 +44,8 @@ pub fn http_client_builder() -> reqwest::ClientBuilder {
 
 include!(concat!(env!("OUT_DIR"), "/backend_defaults.rs"));
 
+pub(crate) const DATA_DIRECTORY_IN_USE: &str = "data_directory_in_use";
+
 pub struct AppState {
     pub paths: Paths,
     pub default_storage: PathBuf,
@@ -54,6 +56,8 @@ pub struct AppState {
     pub client: reqwest::Client,
     pub access_log: AccessLog,
     pub update_gate: update_gate::UpdateGate,
+    #[cfg(windows)]
+    _data_lock: std::fs::File,
 }
 
 pub struct StartOptions {
@@ -101,11 +105,32 @@ impl BackendHandle {
 /// 创建状态但不启动 gopeed/server，便于测试直接使用 build_router。
 pub fn build_state(options: &StartOptions) -> ApiResult<Arc<AppState>> {
     std::fs::create_dir_all(&options.data_dir).map_err(|e| ApiError::from_io(&e))?;
+    #[cfg(windows)]
+    let data_lock = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .share_mode(0)
+            .open(options.data_dir.join(".instance.lock"))
+            .map_err(|err| {
+                if matches!(err.raw_os_error(), Some(32 | 33)) {
+                    ApiError::with_kind(
+                        500,
+                        "已有实例正在使用此数据目录，请先退出已有实例",
+                        DATA_DIRECTORY_IN_USE,
+                    )
+                } else {
+                    ApiError::internal(format!("无法锁定数据目录: {err}"))
+                }
+            })?
+    };
     let paths = Paths::new(&options.data_dir);
     std::fs::create_dir_all(&paths.db_dir).map_err(|e| ApiError::from_io(&e))?;
-    let connection = db::open_db(&paths.db_file);
+    let connection = db::open_db(&paths.db_file)?;
     let default_storage = default_storage_dir(&options.data_dir, options.storage_dir.as_deref());
-    let saved_storage = get_storage_dir(&connection);
+    let saved_storage = get_storage_dir(&connection)?;
     let initial_storage = if saved_storage.is_empty() {
         default_storage.clone()
     } else {
@@ -159,12 +184,18 @@ pub fn build_state(options: &StartOptions) -> ApiResult<Arc<AppState>> {
         client,
         access_log,
         update_gate,
+        #[cfg(windows)]
+        _data_lock: data_lock,
     }))
 }
 
-/// 启动完整后端：数据库恢复 → gopeed（可选）→ 绑定本地 HTTP → 写端口文件 → serve。
+/// 先保留本地端口并准备持久状态，再启动 gopeed 和 HTTP 服务。
 pub async fn start(options: StartOptions) -> ApiResult<BackendHandle> {
+    let (listener, port) = bind_port(options.base_port, options.port_tries)
+        .await
+        .map_err(|e| ApiError::internal(format!("端口不可用: {e}")))?;
     let state = build_state(&options)?;
+    std::fs::write(&state.paths.port_file, port.to_string()).map_err(|e| ApiError::from_io(&e))?;
     state.tasks.spawn_loops();
     state.access_log.spawn_flusher();
 
@@ -181,10 +212,6 @@ pub async fn start(options: StartOptions) -> ApiResult<BackendHandle> {
         );
     }
 
-    let (listener, port) = bind_port(options.base_port, options.port_tries)
-        .await
-        .map_err(|e| ApiError::internal(format!("端口不可用: {e}")))?;
-    std::fs::write(&state.paths.port_file, port.to_string()).map_err(|e| ApiError::from_io(&e))?;
     eprintln!(
         "[folder-drive] 后端已监听 http://127.0.0.1:{port}（写入 {}）",
         state.paths.port_file.display()

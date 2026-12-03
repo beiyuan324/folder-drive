@@ -1,7 +1,7 @@
 ﻿<script setup lang="ts">
 import { computed, watch, h, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { NButton, NInput, NIcon, NPopover, NEmpty, NTooltip, NDropdown, NSpin } from 'naive-ui';
+import { NButton, NInput, NIcon, NPopover, NEmpty, NTooltip, NDropdown, NSpin, useMessage } from 'naive-ui';
 import type { InputInst } from 'naive-ui';
 import {
   PhFolderSimple,
@@ -23,6 +23,7 @@ import { useFilesStore } from '@/stores/files';
 import { useTasksStore } from '@/stores/tasks';
 import { useTaskNotifications } from '@/composables/useTaskNotifications';
 import { isTaskActive } from '@/domain/tasks';
+import { getServerPort, isDesktop } from '@/services/desktop';
 import type { ThemeMode } from '@/types';
 import WindowControls from './WindowControls.vue';
 
@@ -31,6 +32,7 @@ const router = useRouter();
 const settings = useSettingsStore();
 const files = useFilesStore();
 const tasks = useTasksStore();
+const message = useMessage();
 useTaskNotifications();
 const searchInputRef = ref<InputInst | null>(null);
 const sidebarOpen = ref(false);
@@ -70,6 +72,9 @@ watch(
   },
 );
 onMounted(() => {
+  if (isDesktop()) {
+    void getServerPort().catch((error: Error) => message.error(error.message, { duration: 0, closable: true }));
+  }
   settings.load();
   tasks.startPolling();
   window.addEventListener('keydown', handleKeydown);

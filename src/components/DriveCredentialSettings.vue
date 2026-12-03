@@ -10,6 +10,9 @@ const active = ref<DrivePlatform>('uc');
 const configured = reactive<Record<DrivePlatform, boolean>>({
   uc: false, quark: false, baidu: false, xunlei: false,
 });
+const statusErrors = reactive<Record<DrivePlatform, boolean>>({
+  uc: false, quark: false, baidu: false, xunlei: false,
+});
 const inputs = reactive<Record<DrivePlatform, DriveCredential & { cookie: string }>>({
   uc: { cookie: '' }, quark: { cookie: '' }, baidu: { cookie: '' }, xunlei: { cookie: '' },
 });
@@ -22,7 +25,9 @@ async function refresh() {
       configured[platform] = platform === 'uc'
         ? (await api.cookieStatus()).hasCookie
         : (await api.driveCredentialStatus(platform)).configured;
+      statusErrors[platform] = false;
     } catch (e) {
+      statusErrors[platform] = true;
       message.error((e as Error).message);
     }
   }
@@ -40,6 +45,7 @@ async function save(platform: DrivePlatform) {
     else await api.saveDriveCredential(platform, credential);
     inputs[platform] = { cookie: '' };
     configured[platform] = true;
+    statusErrors[platform] = false;
     message.success('凭据已保存，请重新解析分享链接');
   } catch (e) {
     message.error((e as Error).message);
@@ -54,6 +60,7 @@ async function clear(platform: DrivePlatform) {
     if (platform === 'uc') await api.clearCookie();
     else await api.clearDriveCredential(platform);
     configured[platform] = false;
+    statusErrors[platform] = false;
     inputs[platform] = { cookie: '' };
     message.success('凭据已清除');
   } catch (e) {
@@ -88,9 +95,9 @@ async function clear(platform: DrivePlatform) {
         </template>
         <n-space align="center">
           <n-button type="primary" size="small" :loading="busy" :aria-label="`保存 ${DRIVE_NAMES[platform]} 凭据`" @click="save(platform)">保存</n-button>
-          <n-button size="small" :disabled="!configured[platform] || busy" :aria-label="`清除 ${DRIVE_NAMES[platform]} 凭据`" @click="clear(platform)">清除</n-button>
-          <n-tag :type="configured[platform] ? 'success' : 'default'" size="small" :bordered="false">
-            {{ configured[platform] ? '已配置' : '未配置' }}
+          <n-button size="small" :disabled="(!configured[platform] && !statusErrors[platform]) || busy" :aria-label="`清除 ${DRIVE_NAMES[platform]} 凭据`" @click="clear(platform)">清除</n-button>
+          <n-tag :type="statusErrors[platform] ? 'error' : configured[platform] ? 'success' : 'default'" size="small" :bordered="false">
+            {{ statusErrors[platform] ? '状态读取失败' : configured[platform] ? '已配置' : '未配置' }}
           </n-tag>
         </n-space>
       </div>

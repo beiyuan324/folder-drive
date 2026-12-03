@@ -27,10 +27,10 @@ fn path_string(path: &Path) -> String {
     path.to_string_lossy().to_string()
 }
 
-fn settings_payload(state: &AppState) -> Value {
+fn settings_payload(state: &AppState) -> ApiResult<Value> {
     let storage = state.storage.get();
-    let config = state.tasks.get_config();
-    json!({
+    let config = state.tasks.get_config()?;
+    Ok(json!({
         "storageDir": path_string(&storage),
         "defaultStorageDir": path_string(&state.default_storage),
         "dataDir": path_string(&state.paths.data_dir),
@@ -41,11 +41,11 @@ fn settings_payload(state: &AppState) -> Value {
             "base": state.gopeed.base(),
         },
         "download": config,
-    })
+    }))
 }
 
-pub async fn settings(State(state): State<Arc<AppState>>) -> Json<Value> {
-    Json(settings_payload(&state))
+pub async fn settings(State(state): State<Arc<AppState>>) -> ApiResult<Json<Value>> {
+    Ok(Json(settings_payload(&state)?))
 }
 
 pub async fn set_storage_dir(
@@ -65,7 +65,7 @@ pub async fn set_storage_dir(
         .unwrap_or(true);
 
     let result = storage_migration::switch_storage_dir(&state, raw, move_files).await?;
-    let mut payload = settings_payload(&state);
+    let mut payload = settings_payload(&state)?;
     if let Some(obj) = payload.as_object_mut() {
         obj.insert("changed".to_string(), json!(result.changed));
         if result.changed {

@@ -135,15 +135,46 @@ pub fn extract_ids(share_link: &str) -> (Option<String>, Option<String>) {
     (share_id, pdir_fid)
 }
 
+fn validate_share_url(share_link: &str) -> Result<(), String> {
+    let url = Url::parse(share_link).map_err(|_| "UC 分享链接格式不正确")?;
+    if url.scheme() != "https"
+        || !url
+            .host_str()
+            .is_some_and(|host| host == "uc.cn" || host.ends_with(".uc.cn"))
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("UC 分享链接必须使用官方 HTTPS 地址".to_string());
+    }
+    Ok(())
+}
+
+pub fn validate_share_origin(share_link: &str) -> Result<(), String> {
+    validate_share_url(share_link)?;
+    let url = Url::parse(share_link).map_err(|_| "UC 分享链接格式不正确")?;
+    if !matches!(url.host_str(), Some("drive.uc.cn" | "fast.uc.cn"))
+        || !url
+            .path()
+            .strip_prefix("/s/")
+            .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+    {
+        return Err("UC 分享链接必须使用官方分享地址".to_string());
+    }
+    Ok(())
+}
+
 /// 访问分享页拿 ctoken，并合并 set-cookie 进会话。
 /// 手动处理重定向以免丢失中间响应的 Cookie；与现有 follow 语义一致。
 pub async fn get_ctoken(share_link: &str, cookie: &str) -> Result<UcSession, String> {
+    validate_share_origin(share_link)?;
     let first_url = share_link.split('#').next().unwrap_or(share_link);
     let redirect_client = no_redirect_client()?;
     let mut current = Url::parse(first_url).map_err(|e| e.to_string())?;
     let mut cookies = cookie.to_string();
     let mut ctoken = String::new();
     for _ in 0..=8 {
+        validate_share_url(current.as_str())?;
         let mut headers = HeaderMap::new();
         headers.insert(USER_AGENT, HeaderValue::from_static(UA));
         if let Ok(value) = HeaderValue::from_str(&cookies) {
@@ -152,6 +183,7 @@ pub async fn get_ctoken(share_link: &str, cookie: &str) -> Result<UcSession, Str
         let response = redirect_client
             .get(current.clone())
             .headers(headers)
+            .timeout(Duration::from_secs(15))
             .send()
             .await
             .map_err(|e| e.to_string())?;
@@ -258,10 +290,7 @@ pub async fn get_file_list(
             .and_then(|v| v.get("list"))
             .and_then(Value::as_array)
         else {
-            if all.is_empty() {
-                return Err(format!("获取文件列表失败: {}", json_preview(&value)));
-            }
-            break;
+            return Err(format!("获取文件列表失败: {}", json_preview(&value)));
         };
         all.extend(list.iter().cloned());
         if list.len() < PAGE_SIZE {

@@ -64,6 +64,22 @@ fn drive_file(value: &Value) -> cloud::DriveFile {
     serde_json::from_value(value.clone()).unwrap()
 }
 
+#[tokio::test]
+#[ignore = "npm run test:cloud 提供本地 HTTPS 夹具"]
+async fn uc_rejects_failed_later_page_instead_of_returning_partial_results() {
+    let error = cloud::uc::get_file_list(
+        &official_client(),
+        "uc-share",
+        "uc-token",
+        None,
+        "",
+        "scenario=uc-page-error; test-secret=1",
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("获取文件列表失败"));
+}
+
 #[test]
 fn official_links_preserve_password_and_reject_foreign_hosts() {
     let (platform, id, pass, canonical) =
@@ -383,6 +399,251 @@ impl TestApp {
 }
 
 #[tokio::test]
+#[ignore = "npm run test:cloud 提供隔离数据目录和真实 Gopeed"]
+async fn engine_started_during_storage_change_applies_saved_configuration_afterward() {
+    let app = TestApp::new(false).await;
+    let (status, _) = app
+        .request(Method::PUT, "/api/tasks/config", json!({ "maxRunning": 7 }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    app.state.tasks.spawn_loops();
+    let gate = app.state.update_gate.begin_storage_change().unwrap();
+    app.state.gopeed.start().await.unwrap();
+    let mut config = app.state.gopeed.get_config().await.unwrap();
+    config["maxRunning"] = json!(1);
+    app.state.gopeed.put_config(config).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    drop(gate);
+    let updated = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let config = app.state.gopeed.get_config().await.unwrap();
+            if config["maxRunning"] == 7 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    assert!(updated.is_ok(), "引擎启动事件未在存储切换结束后恢复");
+}
+
+#[tokio::test]
+#[ignore = "npm run test:cloud 提供本地文件夹具和真实 Gopeed"]
+async fn failed_completion_status_write_does_not_move_downloaded_file() {
+    let app = TestApp::new(true).await;
+    {
+        let db = app.state.db.lock().unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER reject_completion BEFORE UPDATE ON tasks
+             WHEN NEW.status = 'done'
+             BEGIN SELECT RAISE(ABORT, 'completion status failure'); END;",
+        )
+        .unwrap();
+    }
+    let url = std::env::var("FOLDER_DRIVE_TEST_HTTP_FILE").unwrap();
+    let (status, task) = app
+        .request(
+            Method::POST,
+            "/api/tasks",
+            json!({ "source": "url", "url": url }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let gid = task["gopeed_id"].as_str().unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop {
+            let status = app.state.gopeed.get_task(gid).await.unwrap();
+            if status["status"] == "done" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let staged = std::path::Path::new(task["target_dir"].as_str().unwrap()).join("direct.bin");
+    assert!(staged.exists());
+    assert!(app.state.tasks.sync_from_gopeed().await.is_err());
+    assert!(staged.exists(), "登记状态写入失败时必须保留暂存文件");
+}
+
+#[tokio::test]
+#[ignore = "npm run test:cloud 提供本地文件夹具和真实 Gopeed"]
+async fn failed_file_index_write_restores_downloaded_file() {
+    let app = TestApp::new(true).await;
+    {
+        let db = app.state.db.lock().unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER reject_file_index BEFORE INSERT ON files
+             BEGIN SELECT RAISE(ABORT, 'file index failure'); END;",
+        )
+        .unwrap();
+    }
+    let url = std::env::var("FOLDER_DRIVE_TEST_HTTP_FILE").unwrap();
+    let (status, task) = app
+        .request(
+            Method::POST,
+            "/api/tasks",
+            json!({ "source": "url", "url": url }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let gid = task["gopeed_id"].as_str().unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop {
+            if app.state.gopeed.get_task(gid).await.unwrap()["status"] == "done" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let staged = std::path::Path::new(task["target_dir"].as_str().unwrap()).join("direct.bin");
+    assert!(staged.exists());
+    assert!(app.state.tasks.sync_from_gopeed().await.is_err());
+    assert!(staged.exists(), "文件索引写入失败时应恢复暂存文件");
+    assert!(!app.state.storage.get().join("direct.bin").exists());
+}
+
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "npm run test:cloud 提供隔离目录和真实 Gopeed"]
+async fn gopeed_exits_when_its_parent_process_is_terminated() {
+    if let Some(root) = std::env::var_os("FOLDER_DRIVE_TEST_ENGINE_PARENT") {
+        let root = PathBuf::from(root);
+        let exe = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../bin/gopeed/gopeed-web.exe");
+        let manager = backend::gopeed::GopeedManager::new(exe, root.join("engine"), None);
+        manager.start().await.unwrap();
+        std::fs::write(
+            root.join("ready"),
+            format!("{}:{}", manager.pid().unwrap(), manager.port().unwrap()),
+        )
+        .unwrap();
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+    let root = PathBuf::from(std::env::var("FOLDER_DRIVE_TEST_ROOT").unwrap())
+        .join(format!("engine-parent-{}", OsRng.next_u64()));
+    std::fs::create_dir_all(&root).unwrap();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "gopeed_exits_when_its_parent_process_is_terminated",
+            "--ignored",
+        ])
+        .env("FOLDER_DRIVE_TEST_ENGINE_PARENT", &root)
+        .spawn()
+        .unwrap();
+    let ready = root.join("ready");
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while !ready.exists() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let info = std::fs::read_to_string(ready).unwrap();
+    let (pid, port) = info.split_once(':').unwrap();
+    let pid: u32 = pid.parse().unwrap();
+    let address = format!("127.0.0.1:{port}");
+    assert!(tokio::net::TcpStream::connect(&address).await.is_ok());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let stopped = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if tokio::net::TcpStream::connect(&address).await.is_err() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    if stopped.is_err() {
+        backend::winutil::terminate_pid(pid);
+    }
+    assert!(stopped.is_ok(), "父进程被终止后 Gopeed 仍在监听");
+}
+
+#[tokio::test]
+#[ignore = "npm run test:cloud 提供本地文件夹具和真实 Gopeed"]
+async fn completed_gopeed_task_recovers_after_registration_process_exit() {
+    if let Some(root) = std::env::var_os("FOLDER_DRIVE_TEST_REGISTRATION_CHILD") {
+        let root = PathBuf::from(root);
+        let storage = root.join("storage");
+        let id: i64 = std::env::var("FOLDER_DRIVE_TEST_REGISTRATION_ID")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let staging = storage.join("offline").join(format!("task-{id}"));
+        let paths = backend::config::Paths::new(&root);
+        let mut db = backend::db::open_db(&paths.db_file).unwrap();
+        let _ = backend::files::register_completed_download(
+            &mut db,
+            &storage,
+            id,
+            &backend::util::norm_path(&staging),
+            "direct.bin",
+            |_| {
+                std::process::exit(73);
+            },
+        );
+        panic!("应在提交前终止子进程");
+    }
+    let app = TestApp::new(true).await;
+    let url = std::env::var("FOLDER_DRIVE_TEST_HTTP_FILE").unwrap();
+    let (status, task) = app
+        .request(
+            Method::POST,
+            "/api/tasks",
+            json!({"source":"url","url":url}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let id = task["id"].as_i64().unwrap();
+    let gid = task["gopeed_id"].as_str().unwrap();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if app.state.gopeed.get_task(gid).await.unwrap()["status"] == "done" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "completed_gopeed_task_recovers_after_registration_process_exit",
+            "--ignored",
+        ])
+        .env(
+            "FOLDER_DRIVE_TEST_REGISTRATION_CHILD",
+            &app.state.paths.data_dir,
+        )
+        .env("FOLDER_DRIVE_TEST_REGISTRATION_ID", id.to_string())
+        .status()
+        .unwrap();
+    assert_eq!(child.code(), Some(73));
+    app.state.tasks.sync_from_gopeed().await.unwrap();
+    let recovered = app.state.tasks.get(id).unwrap().unwrap();
+    assert_eq!(recovered.status, "done");
+    let file = std::fs::read(app.state.storage.get().join("direct.bin")).unwrap();
+    assert_eq!(file.len(), 524288);
+    assert!(file
+        .iter()
+        .enumerate()
+        .all(|(index, byte)| *byte == (index % 251) as u8));
+    let db = app.state.db.lock().unwrap();
+    assert_eq!(
+        backend::files::search(&db, "direct.bin", 10).unwrap().len(),
+        1
+    );
+}
+
+#[tokio::test]
 #[ignore = "npm run test:cloud 提供本地 HTTPS 夹具"]
 async fn local_api_encrypts_credentials_and_blocks_external_origins() {
     let app = TestApp::new(false).await;
@@ -398,10 +659,12 @@ async fn local_api_encrypts_credentials_and_blocks_external_origins() {
     assert_eq!(body, json!({"configured":true}));
     {
         let db = app.state.db.lock().unwrap();
-        let stored = settings::get(&db, "cloud_quark", "");
+        let stored = settings::get(&db, "cloud_quark", "").unwrap();
         assert!(stored.starts_with("v1:"));
         assert!(!stored.contains("test-secret"));
-        assert!(crypto::decrypt_secret(&app.state.paths.data_dir, &stored).contains("test-secret"));
+        assert!(crypto::decrypt_secret(&app.state.paths.data_dir, &stored)
+            .unwrap()
+            .contains("test-secret"));
     }
     for origin in [
         "https://evil.example",

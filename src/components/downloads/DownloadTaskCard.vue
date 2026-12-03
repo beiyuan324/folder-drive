@@ -80,6 +80,10 @@ function iconColor(status: TaskStatus): string | undefined {
             · 约剩 {{ getTaskEta(task) }}
           </span>
         </span>
+        <span v-else-if="task.error && (task.status === 'error' || (task.status === 'queued' && !task.gopeed_id))" :title="task.error">
+          {{ task.error }}
+        </span>
+        <span v-else-if="task.status === 'queued' && !task.gopeed_id">正在确认下载任务</span>
       </div>
 
       <!-- Cookie 失效特别引导条 -->
@@ -127,7 +131,7 @@ function iconColor(status: TaskStatus): string | undefined {
             quaternary
             circle
             :disabled="
-              task.status === 'done' || task.status === 'error' || task.status === 'cookie_expired'
+              task.status === 'done' || task.status === 'error' || task.status === 'cookie_expired' || !task.gopeed_id
             "
             :aria-label="task.status === 'paused' ? '继续下载' : '暂停下载'"
             @click="emit('togglePause', task)"

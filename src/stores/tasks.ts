@@ -87,8 +87,8 @@ export const useTasksStore = defineStore('tasks', () => {
 
   async function redownload(t: TaskItem): Promise<string> {
     if (t.source === 'quark' || t.source === 'baidu' || t.source === 'xunlei') {
-      await api.redownloadShare(t.id);
-      return '已重新解析官方直链并创建任务';
+      const task = await api.redownloadShare(t.id);
+      return task.gopeed_id ? '已重新解析官方直链并创建任务' : '重新下载任务正在确认';
     }
     if (t.source === 'uc') {
       const uc = t.metadata?.uc;
@@ -109,7 +109,7 @@ export const useTasksStore = defineStore('tasks', () => {
         else pending.push(...result.files.filter((x) => !x.file).map((x) => x.fid));
       }
       if (!f) throw new Error('分享中已找不到该文件');
-      await api.ucDownload({
+      const task = await api.ucDownload({
         shareId: r.shareId,
         stoken: r.session.stoken,
         fid: f.fid,
@@ -121,10 +121,10 @@ export const useTasksStore = defineStore('tasks', () => {
         shareLink: r.shareLink,
         parentFid,
       });
-      return '已创建重新下载任务';
+      return task.gopeed_id ? '已创建重新下载任务' : '重新下载任务正在确认';
     }
-    await api.createTask({ source: t.source, url: t.source_url });
-    return '已创建重新下载任务';
+    const task = await api.createTask({ source: t.source, url: t.source_url });
+    return task.gopeed_id ? '已创建重新下载任务' : '重新下载任务正在确认';
   }
 
   /** 应用级串行轮询：等待上次请求完成后再安排下一次。 */

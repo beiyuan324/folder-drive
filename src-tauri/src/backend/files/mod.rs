@@ -1,19 +1,22 @@
 //! 文件服务：文件系统为事实源，SQLite 只存元数据缓存。
 //! 唯一拥有 `files` 表读写职责。
 
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use serde::{Deserialize, Serialize};
 
 use crate::backend::db::lock_db;
 use crate::backend::error::{ApiError, ApiResult};
 use crate::backend::models::{FileDto, ParentRef, TreeNode};
 use crate::backend::util::{
-    assert_inside, basename_of, is_valid_filename, mime_of, move_path, norm_path, now_iso,
-    relative_suffix, replace_windows_reserved_chars, scan_dir, unique_path, walk_files,
+    assert_inside, basename_of, canonical_path, is_valid_filename, mime_of, move_path, norm_path,
+    now_iso, random_u64, relative_suffix, replace_windows_reserved_chars, scan_dir, unique_path,
+    walk_files,
 };
 use crate::backend::winutil::move_to_recycle_bin;
 
@@ -132,7 +135,7 @@ pub fn child_rows(db: &Connection, parent: &ParentRef) -> ApiResult<Vec<FileRow>
     Ok(out)
 }
 
-/// 由 id 解析磁盘绝对路径；Root 返回存储根，并自动创建目录。
+/// 由 id 解析磁盘绝对路径；仅根目录可自动创建。
 pub fn resolve_dir_path(db: &Connection, storage: &Path, parent: &ParentRef) -> ApiResult<PathBuf> {
     let path = match parent {
         ParentRef::Root => storage.to_path_buf(),
@@ -146,7 +149,16 @@ pub fn resolve_dir_path(db: &Connection, storage: &Path, parent: &ParentRef) -> 
         }
         ParentRef::Invalid => return Err(ApiError::not_found("目录不存在")),
     };
-    std::fs::create_dir_all(&path).map_err(io_error)?;
+    if matches!(parent, ParentRef::Root) {
+        std::fs::create_dir_all(&path).map_err(io_error)?;
+    }
+    assert_inside(storage, &path)?;
+    if !matches!(parent, ParentRef::Root) {
+        let metadata = std::fs::metadata(&path).map_err(io_error)?;
+        if !metadata.is_dir() {
+            return Err(ApiError::not_found("目录不存在"));
+        }
+    }
     Ok(path)
 }
 
@@ -168,6 +180,7 @@ pub fn list_dir(
 
     let offline = norm_path(&storage.join("offline"));
     let entries = scan_dir(&dir_path)
+        .map_err(io_error)?
         .into_iter()
         .filter(|entry| norm_path(&dir_path.join(&entry.name)) != offline)
         .collect::<Vec<_>>();
@@ -306,6 +319,7 @@ pub fn rename(
     patch: RenamePatch,
 ) -> ApiResult<FileDto> {
     let row = get_row(db, id).ok_or_else(|| ApiError::not_found("文件不存在"))?;
+    assert_inside(storage, Path::new(&row.path))?;
     let mut target_dir = PathBuf::from(
         Path::new(&row.path)
             .parent()
@@ -343,7 +357,6 @@ pub fn rename(
         unique_path(&requested_path)
     };
     let actual_name = new_path.file_name().unwrap().to_string_lossy().to_string();
-    std::fs::rename(Path::new(&row.path), &new_path).map_err(io_error)?;
     let new_db_path = norm_path(&new_path);
     let new_parent = match patch.parent {
         None => row.parent_id,
@@ -371,7 +384,19 @@ pub fn rename(
             .map_err(ApiError::from_db)?;
         }
     }
-    tx.commit().map_err(ApiError::from_db)?;
+    std::fs::rename(Path::new(&row.path), &new_path).map_err(io_error)?;
+    if let Err(error) = tx.commit() {
+        let mut error = ApiError::from_db(error);
+        let original = Path::new(&row.path);
+        let same_path = new_db_path.eq_ignore_ascii_case(&row.path);
+        if (!same_path && original.exists()) || std::fs::rename(&new_path, original).is_err() {
+            error.message.push_str(&format!(
+                "；未能恢复原路径，文件当前位于 {}",
+                new_path.display()
+            ));
+        }
+        return Err(error);
+    }
     get_row(db, row.id)
         .map(|r| r.dto())
         .ok_or_else(|| ApiError::internal("文件登记失败"))
@@ -514,18 +539,25 @@ pub fn tree(db: &Connection) -> ApiResult<Vec<TreeNode>> {
         .collect::<Result<Vec<_>, _>>()
         .map_err(ApiError::from_db)?;
     drop(stmt);
-    fn build(parent: Option<i64>, rows: &[(i64, String, String, Option<i64>)]) -> Vec<TreeNode> {
-        rows.iter()
-            .filter(|(_, _, _, p)| *p == parent)
-            .map(|(id, name, path, _)| TreeNode {
-                id: *id,
-                name: name.clone(),
-                path: path.clone(),
-                children: build(Some(*id), rows),
+    type Children = HashMap<Option<i64>, Vec<(i64, String, String)>>;
+    let mut children = Children::new();
+    for (id, name, path, parent) in rows {
+        children.entry(parent).or_default().push((id, name, path));
+    }
+    fn build(parent: Option<i64>, children: &mut Children) -> Vec<TreeNode> {
+        children
+            .remove(&parent)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(id, name, path)| TreeNode {
+                id,
+                name,
+                path,
+                children: build(Some(id), children),
             })
             .collect()
     }
-    Ok(build(None, &rows))
+    Ok(build(None, &mut children))
 }
 
 pub fn ancestors(db: &Connection, id: i64) -> ApiResult<Option<Vec<FileDto>>> {
@@ -551,6 +583,16 @@ pub fn upsert_file_row(
     abs_path: &Path,
 ) -> ApiResult<()> {
     let stat = std::fs::metadata(abs_path).map_err(io_error)?;
+    upsert_file_row_with_metadata(db, storage, initial_parent_id, abs_path, &stat)
+}
+
+fn upsert_file_row_with_metadata(
+    db: &Connection,
+    storage: &Path,
+    initial_parent_id: Option<i64>,
+    abs_path: &Path,
+    stat: &std::fs::Metadata,
+) -> ApiResult<()> {
     let db_path = norm_path(abs_path);
     let mut parent_id = initial_parent_id;
     let storage_norm = norm_path(storage);
@@ -610,73 +652,251 @@ pub fn upsert_file_row(
     Ok(())
 }
 
+#[derive(Serialize, Deserialize)]
+struct RegistrationMove {
+    source: PathBuf,
+    destination: PathBuf,
+}
+
+fn save_registration_journal(
+    journal: &Path,
+    storage: &Path,
+    target: &Path,
+    planned: &[(PathBuf, PathBuf)],
+) -> ApiResult<()> {
+    let moves = planned
+        .iter()
+        .map(|(source, destination)| {
+            Ok(RegistrationMove {
+                source: source
+                    .strip_prefix(target)
+                    .map_err(|_| ApiError::internal("下载文件不在任务暂存目录内"))?
+                    .to_path_buf(),
+                destination: destination
+                    .strip_prefix(storage)
+                    .map_err(|_| ApiError::internal("登记目标不在存储目录内"))?
+                    .to_path_buf(),
+            })
+        })
+        .collect::<ApiResult<Vec<_>>>()?;
+    let temp = journal.with_extension(format!("tmp-{}", random_u64()));
+    let result = (|| -> ApiResult<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .map_err(io_error)?;
+        serde_json::to_writer(&mut file, &moves)
+            .map_err(|err| ApiError::internal(format!("保存登记恢复记录失败: {err}")))?;
+        file.flush().map_err(io_error)?;
+        file.sync_all().map_err(io_error)?;
+        drop(file);
+        std::fs::rename(&temp, journal).map_err(io_error)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(temp);
+    }
+    result
+}
+
+fn recover_registration(storage: &Path, target: &Path, journal: &Path) -> ApiResult<()> {
+    if !journal.try_exists().map_err(io_error)? {
+        return Ok(());
+    }
+    assert_inside(storage, journal)?;
+    let journal_meta = std::fs::symlink_metadata(journal).map_err(io_error)?;
+    if !journal_meta.is_file() || crate::backend::winutil::is_symlink_or_reparse(&journal_meta) {
+        return Err(ApiError::internal("下载登记恢复记录无效"));
+    }
+    let file = std::fs::File::open(journal).map_err(io_error)?;
+    let moves: Vec<RegistrationMove> = serde_json::from_reader(file)
+        .map_err(|err| ApiError::internal(format!("下载登记恢复记录损坏: {err}")))?;
+    let mut paths = Vec::new();
+    for entry in moves {
+        let valid = |path: &Path| {
+            !path.as_os_str().is_empty()
+                && path
+                    .components()
+                    .all(|part| matches!(part, Component::Normal(_)))
+        };
+        if !valid(&entry.source)
+            || !valid(&entry.destination)
+            || entry.destination.components().next().is_some_and(|part| {
+                part.as_os_str()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case("offline")
+            })
+        {
+            return Err(ApiError::internal("下载登记恢复记录包含非法路径"));
+        }
+        let source = target.join(entry.source);
+        let destination = storage.join(entry.destination);
+        assert_inside(target, &source)?;
+        assert_inside(storage, &destination)?;
+        paths.push((source, destination));
+    }
+    for (source, destination) in paths.iter().rev() {
+        let source_exists = source.try_exists().map_err(io_error)?;
+        let destination_exists = destination.try_exists().map_err(io_error)?;
+        for path in [source, destination]
+            .into_iter()
+            .filter(|path| path.exists())
+        {
+            let metadata = std::fs::symlink_metadata(path).map_err(io_error)?;
+            if !metadata.is_file() || crate::backend::winutil::is_symlink_or_reparse(&metadata) {
+                return Err(ApiError::internal(format!(
+                    "下载登记恢复路径不是普通文件: {}",
+                    path.display()
+                )));
+            }
+        }
+        match (source_exists, destination_exists) {
+            (true, false) => {}
+            (false, true) => move_path(destination, source).map_err(io_error)?,
+            _ => {
+                return Err(ApiError::internal(format!(
+                    "下载登记恢复遇到冲突，请检查 {} 和 {}",
+                    source.display(),
+                    destination.display()
+                )))
+            }
+        }
+    }
+    for (_, destination) in paths {
+        let mut parent = destination.parent();
+        while let Some(directory) = parent.filter(|directory| *directory != storage) {
+            let _ = std::fs::remove_dir(directory);
+            parent = directory.parent();
+        }
+    }
+    std::fs::remove_file(journal).map_err(io_error)?;
+    Ok(())
+}
+
 /// 离线任务完成后将 `target_dir` 中的文件移动并登记到文件树。
 /// 单文件挂在根目录，多文件保留目录结构；完成后清理暂存目录。
 pub fn register_completed_download(
-    db: &Connection,
+    db: &mut Connection,
     storage: &Path,
     task_id: i64,
     target_dir: &str,
     task_name: &str,
+    finalize: impl FnOnce(&Transaction<'_>) -> ApiResult<()>,
 ) -> ApiResult<()> {
     let target = PathBuf::from(target_dir);
-    let files = walk_files(&target);
-    if files.is_empty() {
-        return Ok(());
+    let expected = storage.join("offline").join(format!("task-{task_id}"));
+    if !norm_path(&target).eq_ignore_ascii_case(&norm_path(&expected)) {
+        return Err(ApiError::bad_request("任务暂存路径不匹配，拒绝登记文件"));
     }
-    let single = files.len() == 1
-        && norm_path(files[0].parent().unwrap_or_else(|| Path::new("."))) == target_dir;
-    if single {
-        let dest = unique_path(&storage.join(files[0].file_name().unwrap_or_default()));
-        move_path(&files[0], &dest).map_err(io_error)?;
-        let root_id: Option<i64> = db
-            .query_row(
-                "SELECT id FROM files WHERE path = ?1",
-                [norm_path(storage)],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(ApiError::from_db)?;
-        upsert_file_row(db, storage, root_id, &dest)?;
-    } else {
-        let mut clean_name = if task_name.is_empty() {
-            format!("任务-{task_id}")
-        } else {
-            replace_windows_reserved_chars(task_name)
-        };
-        if clean_name.is_empty() {
-            clean_name = format!("任务-{task_id}");
-        }
-        let final_dir = unique_dir(db, storage, &clean_name)?;
-        let ts = now_iso();
-        db.execute(
-            "INSERT INTO files (name, parent_id, is_dir, path, size, mime, created_at, updated_at)
-             VALUES (?1, NULL, 1, ?2, 0, '', ?3, ?4)",
-            params![
-                final_dir
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_string(),
-                norm_path(&final_dir),
-                ts,
-                ts
-            ],
-        )
-        .map_err(ApiError::from_db)?;
-        for source in files {
-            let Some(relative) = relative_suffix(target_dir, &norm_path(&source)) else {
-                continue;
-            };
-            let dest = final_dir.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
-            if let Some(parent) = dest.parent() {
-                std::fs::create_dir_all(parent).map_err(io_error)?;
+    assert_inside(storage, &target)?;
+    let actual_storage = canonical_path(storage).map_err(io_error)?;
+    let actual_offline = canonical_path(&storage.join("offline")).map_err(io_error)?;
+    let actual_target = canonical_path(&target).map_err(io_error)?;
+    if actual_offline.parent() != Some(actual_storage.as_path())
+        || actual_target.parent() != Some(actual_offline.as_path())
+        || actual_target.file_name() != target.file_name()
+    {
+        return Err(ApiError::bad_request("非法任务暂存路径"));
+    }
+    let journal = storage
+        .join("offline")
+        .join(format!(".task-{task_id}.registration"));
+    recover_registration(storage, &target, &journal)?;
+    let (files, _) = walk_files(&target).map_err(io_error)?;
+    let mut journal_written = false;
+    let result = (|| -> ApiResult<()> {
+        let tx = db.transaction().map_err(ApiError::from_db)?;
+        let db = &tx;
+        let mut planned = Vec::new();
+        if !files.is_empty() {
+            let single = files.len() == 1
+                && norm_path(files[0].parent().unwrap_or_else(|| Path::new("."))) == target_dir;
+            if single {
+                let dest = unique_path(&storage.join(files[0].file_name().unwrap_or_default()));
+                let root_id: Option<i64> = db
+                    .query_row(
+                        "SELECT id FROM files WHERE path = ?1",
+                        [norm_path(storage)],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(ApiError::from_db)?;
+                let metadata = std::fs::metadata(&files[0]).map_err(io_error)?;
+                upsert_file_row_with_metadata(db, storage, root_id, &dest, &metadata)?;
+                planned.push((files[0].clone(), dest));
+            } else {
+                let mut clean_name = if task_name.is_empty() {
+                    format!("任务-{task_id}")
+                } else {
+                    replace_windows_reserved_chars(task_name)
+                };
+                if clean_name.is_empty() {
+                    clean_name = format!("任务-{task_id}");
+                }
+                let final_dir = unique_dir(db, storage, &clean_name)?;
+                let ts = now_iso();
+                db.execute(
+                    "INSERT INTO files (name, parent_id, is_dir, path, size, mime, created_at, updated_at)
+                     VALUES (?1, NULL, 1, ?2, 0, '', ?3, ?4)",
+                    params![
+                        final_dir
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_string(),
+                        norm_path(&final_dir),
+                        ts,
+                        ts
+                    ],
+                )
+                .map_err(ApiError::from_db)?;
+                for source in files {
+                    let relative = source
+                        .strip_prefix(&target)
+                        .map_err(|_| ApiError::internal("下载文件不在任务暂存目录内"))?;
+                    let dest = final_dir.join(relative);
+                    let metadata = std::fs::metadata(&source).map_err(io_error)?;
+                    upsert_file_row_with_metadata(db, storage, None, &dest, &metadata)?;
+                    planned.push((source, dest));
+                }
             }
-            move_path(&source, &dest).map_err(io_error)?;
-            upsert_file_row(db, storage, None, &dest)?;
+        }
+        if !planned.is_empty() {
+            save_registration_journal(&journal, storage, &target, &planned)?;
+            journal_written = true;
+            for (source, dest) in planned {
+                if let Some(parent) = dest.parent() {
+                    std::fs::create_dir_all(parent).map_err(io_error)?;
+                }
+                move_path(&source, &dest).map_err(io_error)?;
+            }
+        }
+        finalize(&tx)?;
+        tx.commit().map_err(ApiError::from_db)?;
+        Ok(())
+    })();
+    if let Err(mut err) = result {
+        if journal_written {
+            if let Err(error) = recover_registration(storage, &target, &journal) {
+                err.message
+                    .push_str(&format!("；下载登记恢复失败: {}", error.message));
+            }
+        }
+        return Err(err);
+    }
+    if journal_written {
+        if let Err(error) = std::fs::remove_file(&journal) {
+            eprintln!("[folder-drive] 清理下载登记恢复记录失败: {error}");
         }
     }
-    let _ = std::fs::remove_dir_all(&target);
+    if let Ok((remaining, directories)) = walk_files(&target) {
+        if remaining.is_empty() {
+            for directory in directories {
+                let _ = std::fs::remove_dir(directory);
+            }
+        }
+    }
     Ok(())
 }
 
@@ -714,7 +934,7 @@ mod tests {
         ));
         let storage = base.join("storage");
         std::fs::create_dir_all(&storage).unwrap();
-        let conn = open_db(&base.join("test.db"));
+        let conn = open_db(&base.join("test.db")).unwrap();
         (base, storage, conn)
     }
 
@@ -759,10 +979,103 @@ mod tests {
         let staging = storage.join("offline").join("task-99");
         std::fs::create_dir_all(&staging).unwrap();
         std::fs::write(staging.join("hello.txt"), b"world").unwrap();
-        register_completed_download(&conn, &storage, 99, &norm_path(&staging), "hello").unwrap();
+        register_completed_download(
+            &mut conn,
+            &storage,
+            99,
+            &norm_path(&staging),
+            "hello",
+            |_| Ok(()),
+        )
+        .unwrap();
         assert!(storage.join("hello.txt").exists());
         assert!(!search(&conn, "hello.txt", 10).unwrap().is_empty());
 
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn completed_task_rejects_storage_root_as_staging_directory() {
+        let (base, storage, mut conn) = temp_env("invalid-staging");
+        let existing = storage.join("existing.txt");
+        std::fs::write(&existing, b"keep").unwrap();
+        assert!(register_completed_download(
+            &mut conn,
+            &storage,
+            9,
+            &norm_path(&storage),
+            "task",
+            |_| Ok(())
+        )
+        .is_err());
+        assert_eq!(std::fs::read(&existing).unwrap(), b"keep");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn completed_task_rejects_junction_as_staging_directory() {
+        let (base, storage, mut conn) = temp_env("staging-junction");
+        let source = storage.join("keep");
+        let offline = storage.join("offline");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&offline).unwrap();
+        std::fs::write(source.join("data.txt"), b"keep").unwrap();
+        let staging = offline.join("task-3");
+        let output = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&staging)
+            .arg(&source)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(register_completed_download(
+            &mut conn,
+            &storage,
+            3,
+            &norm_path(&staging),
+            "task",
+            |_| Ok(())
+        )
+        .is_err());
+        assert_eq!(std::fs::read(source.join("data.txt")).unwrap(), b"keep");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    #[ignore = "本地目录树性能对照实验"]
+    fn directory_tree_benchmark() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE files (id INTEGER PRIMARY KEY, name TEXT, path TEXT, parent_id INTEGER, is_dir INTEGER)",
+        ).unwrap();
+        let tx = db.transaction().unwrap();
+        for id in 1..=10_500 {
+            let parent = if id <= 500 {
+                None
+            } else {
+                Some((id - 501) / 20 + 1)
+            };
+            tx.execute(
+                "INSERT INTO files VALUES (?1, ?2, ?3, ?4, 1)",
+                params![
+                    id,
+                    format!("dir-{id:05}"),
+                    format!("C:/benchmark/{id}"),
+                    parent
+                ],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+        let mut measurements = Vec::new();
+        for _ in 0..3 {
+            let start = std::time::Instant::now();
+            let result = tree(&db).unwrap();
+            measurements.push(start.elapsed().as_millis());
+            assert_eq!(result.len(), 500);
+            assert!(result.iter().all(|node| node.children.len() == 20));
+        }
+        println!("10500 目录（500 根目录 × 20 子目录），3 次耗时 ms: {measurements:?}");
     }
 }

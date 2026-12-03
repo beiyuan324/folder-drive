@@ -12,13 +12,15 @@ pub fn lock_db(db: &Mutex<Connection>) -> ApiResult<MutexGuard<'_, Connection>> 
     db.lock().map_err(|_| ApiError::internal("数据库繁忙"))
 }
 
-pub fn open_db(file: &std::path::Path) -> Connection {
-    if let Some(parent) = file.parent() {
-        let _ = std::fs::create_dir_all(parent);
+pub fn open_db(file: &std::path::Path) -> ApiResult<Connection> {
+    if let Some(parent) = file.parent().filter(|path| !path.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|err| ApiError::from_io(&err))?;
     }
-    let db = Connection::open(file).expect("无法打开 SQLite 数据库");
-    db.pragma_update(None, "journal_mode", "WAL").ok();
-    db.pragma_update(None, "foreign_keys", "ON").ok();
+    let db = Connection::open(file).map_err(ApiError::from_db)?;
+    db.pragma_update(None, "journal_mode", "WAL")
+        .map_err(ApiError::from_db)?;
+    db.pragma_update(None, "foreign_keys", "ON")
+        .map_err(ApiError::from_db)?;
     db.execute_batch(
         r#"
     CREATE TABLE IF NOT EXISTS files (
@@ -57,7 +59,7 @@ pub fn open_db(file: &std::path::Path) -> Connection {
     );
     "#,
     )
-    .expect("建表失败");
+    .map_err(ApiError::from_db)?;
     // 旧库迁移：tasks 表补 metadata 列
     let has_metadata: bool = db
         .query_row(
@@ -66,13 +68,13 @@ pub fn open_db(file: &std::path::Path) -> Connection {
             |r| r.get::<_, i64>(0),
         )
         .map(|c| c > 0)
-        .unwrap_or(true);
+        .map_err(ApiError::from_db)?;
     if !has_metadata {
         db.execute(
             "ALTER TABLE tasks ADD COLUMN metadata TEXT NOT NULL DEFAULT ''",
             [],
         )
-        .ok();
+        .map_err(ApiError::from_db)?;
     }
-    db
+    Ok(db)
 }

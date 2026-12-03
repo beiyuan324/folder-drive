@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use rusqlite::{params, Connection, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
 
 use super::cloud;
@@ -29,30 +29,32 @@ pub struct DownloadConfigPatch {
     pub max_running: Option<Value>,
 }
 
-pub fn get(db: &Connection, key: &str, default: &str) -> String {
+pub fn get(db: &Connection, key: &str, default: &str) -> ApiResult<String> {
     db.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
         r.get::<_, String>(0)
     })
-    .unwrap_or_else(|_| default.to_string())
+    .optional()
+    .map(|value| value.unwrap_or_else(|| default.to_string()))
+    .map_err(ApiError::from_db)
 }
 
-pub fn get_i64(db: &Connection, key: &str, default: i64) -> i64 {
-    db.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
-        r.get::<_, String>(0)
-    })
-    .ok()
-    .and_then(|v| v.parse::<f64>().ok())
-    .filter(|v| v.is_finite())
-    .map(|v| v as i64)
-    .unwrap_or(default)
+pub fn get_i64(db: &Connection, key: &str, default: i64) -> ApiResult<i64> {
+    Ok(get(db, key, "")?
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .map(|v| v as i64)
+        .unwrap_or(default))
 }
 
-pub fn set(db: &Connection, key: &str, value: &str) {
-    let _ = db.execute(
+pub fn set(db: &Connection, key: &str, value: &str) -> ApiResult<()> {
+    db.execute(
         "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
         params![key, value, now_iso()],
-    );
+    )
+    .map_err(ApiError::from_db)?;
+    Ok(())
 }
 
 pub fn set_in_tx(tx: &Transaction<'_>, key: &str, value: &str) -> ApiResult<()> {
@@ -65,11 +67,13 @@ pub fn set_in_tx(tx: &Transaction<'_>, key: &str, value: &str) -> ApiResult<()> 
     Ok(())
 }
 
-pub fn delete(db: &Connection, key: &str) {
-    let _ = db.execute("DELETE FROM settings WHERE key = ?1", [key]);
+pub fn delete(db: &Connection, key: &str) -> ApiResult<()> {
+    db.execute("DELETE FROM settings WHERE key = ?1", [key])
+        .map_err(ApiError::from_db)?;
+    Ok(())
 }
 
-pub fn get_storage_dir(db: &Connection) -> String {
+pub fn get_storage_dir(db: &Connection) -> ApiResult<String> {
     get(db, KEY_STORAGE_DIR, "")
 }
 
@@ -77,36 +81,37 @@ pub fn set_storage_dir_in_tx(tx: &Transaction<'_>, value: &str) -> ApiResult<()>
     set_in_tx(tx, KEY_STORAGE_DIR, value)
 }
 
-pub fn get_download_config(db: &Connection) -> DownloadConfigDto {
-    DownloadConfigDto {
-        uc_connections: get_i64(db, KEY_UC_CONNECTIONS, DEFAULT_UC_CONNECTIONS),
-        http_connections: get_i64(db, KEY_HTTP_CONNECTIONS, DEFAULT_HTTP_CONNECTIONS),
-        max_running: get_i64(db, KEY_MAX_RUNNING, DEFAULT_MAX_RUNNING),
-    }
+pub fn get_download_config(db: &Connection) -> ApiResult<DownloadConfigDto> {
+    Ok(DownloadConfigDto {
+        uc_connections: get_i64(db, KEY_UC_CONNECTIONS, DEFAULT_UC_CONNECTIONS)?,
+        http_connections: get_i64(db, KEY_HTTP_CONNECTIONS, DEFAULT_HTTP_CONNECTIONS)?,
+        max_running: get_i64(db, KEY_MAX_RUNNING, DEFAULT_MAX_RUNNING)?,
+    })
 }
 
 pub fn save_download_config(
     db: &Connection,
     patch: &DownloadConfigPatch,
 ) -> ApiResult<DownloadConfigDto> {
-    if let Some(v) = patch.uc_connections.clone() {
-        set(
-            db,
-            KEY_UC_CONNECTIONS,
-            &clamp_number(v, 1, 1000)?.to_string(),
-        );
-    }
-    if let Some(v) = patch.http_connections.clone() {
-        set(
-            db,
+    let values = [
+        (KEY_UC_CONNECTIONS, patch.uc_connections.clone(), 1, 1000),
+        (
             KEY_HTTP_CONNECTIONS,
-            &clamp_number(v, 0, 1000)?.to_string(),
-        );
+            patch.http_connections.clone(),
+            0,
+            1000,
+        ),
+        (KEY_MAX_RUNNING, patch.max_running.clone(), 1, 10),
+    ];
+    let tx = db.unchecked_transaction().map_err(ApiError::from_db)?;
+    for (key, value, min, max) in values {
+        if let Some(value) = value {
+            set_in_tx(&tx, key, &clamp_number(value, min, max)?.to_string())?;
+        }
     }
-    if let Some(v) = patch.max_running.clone() {
-        set(db, KEY_MAX_RUNNING, &clamp_number(v, 1, 10)?.to_string());
-    }
-    Ok(get_download_config(db))
+    let result = get_download_config(&tx)?;
+    tx.commit().map_err(ApiError::from_db)?;
+    Ok(result)
 }
 
 fn clamp_number(value: Value, min: i64, max: i64) -> ApiResult<i64> {
@@ -124,36 +129,56 @@ fn clamp_number(value: Value, min: i64, max: i64) -> ApiResult<i64> {
 
 // ---------- UC Cookie 读写（加密存储） ----------
 
-pub fn get_uc_cookie(db: &Connection, data_dir: &Path) -> String {
-    let enc = get(db, KEY_UC_COOKIE, "");
+pub fn get_uc_cookie(db: &Connection, data_dir: &Path) -> ApiResult<String> {
+    let enc = get(db, KEY_UC_COOKIE, "")?;
     if enc.is_empty() {
-        String::new()
+        Ok(String::new())
     } else {
         decrypt_secret(data_dir, &enc)
     }
 }
 
-pub fn save_uc_cookie(db: &Connection, data_dir: &Path, cookie: &str) {
-    set(db, KEY_UC_COOKIE, &encrypt_secret(data_dir, cookie.trim()));
+fn encrypt_credential(db: &Connection, data_dir: &Path, plain: &str) -> ApiResult<String> {
+    if !super::config::Paths::new(data_dir).secret_file.exists() {
+        let stored: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM settings WHERE key IN ('uc_cookie', 'cloud_quark', 'cloud_baidu', 'cloud_xunlei') AND value != '')",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(ApiError::from_db)?;
+        if stored {
+            return Err(ApiError::internal("凭据密钥缺失，请恢复原密钥后再保存"));
+        }
+    }
+    encrypt_secret(data_dir, plain)
 }
 
-pub fn clear_uc_cookie(db: &Connection) {
-    delete(db, KEY_UC_COOKIE);
+pub fn save_uc_cookie(db: &Connection, data_dir: &Path, cookie: &str) -> ApiResult<()> {
+    set(
+        db,
+        KEY_UC_COOKIE,
+        &encrypt_credential(db, data_dir, cookie.trim())?,
+    )
 }
 
-pub fn has_uc_cookie(db: &Connection) -> bool {
-    !get(db, KEY_UC_COOKIE, "").is_empty()
+pub fn clear_uc_cookie(db: &Connection) -> ApiResult<()> {
+    delete(db, KEY_UC_COOKIE)
+}
+
+pub fn has_uc_cookie(db: &Connection, data_dir: &Path) -> ApiResult<bool> {
+    Ok(!get_uc_cookie(db, data_dir)?.is_empty())
 }
 
 // ---------- 夸克 / 百度 / 迅雷 凭据读写（加密存储） ----------
 
 pub fn get_cloud_credential(db: &Connection, data_dir: &Path, platform: &str) -> ApiResult<Value> {
     cloud::platform_name(platform)?;
-    let encrypted = get(db, &format!("cloud_{platform}"), "");
+    let encrypted = get(db, &format!("cloud_{platform}"), "")?;
     if encrypted.is_empty() {
         return Ok(json!({}));
     }
-    let plain = decrypt_secret(data_dir, &encrypted);
+    let plain = decrypt_secret(data_dir, &encrypted)?;
     serde_json::from_str(&plain).map_err(|_| ApiError::internal("网盘凭据读取失败，请重新保存"))
 }
 
@@ -208,15 +233,13 @@ pub fn save_cloud_credential(
     set(
         db,
         &format!("cloud_{platform}"),
-        &encrypt_secret(data_dir, &credential.to_string()),
-    );
-    Ok(())
+        &encrypt_credential(db, data_dir, &credential.to_string())?,
+    )
 }
 
 pub fn clear_cloud_credential(db: &Connection, platform: &str) -> ApiResult<()> {
     cloud::platform_name(platform)?;
-    delete(db, &format!("cloud_{platform}"));
-    Ok(())
+    delete(db, &format!("cloud_{platform}"))
 }
 
 #[cfg(test)]
@@ -238,9 +261,9 @@ mod tests {
     #[test]
     fn download_config_defaults_and_clamps() {
         let dir = temp_dir("cfg");
-        let conn = open_db(&dir.join("test.db"));
+        let conn = open_db(&dir.join("test.db")).unwrap();
         assert_eq!(
-            get_download_config(&conn),
+            get_download_config(&conn).unwrap(),
             DownloadConfigDto {
                 uc_connections: 300,
                 http_connections: 0,
@@ -270,13 +293,13 @@ mod tests {
     #[test]
     fn credentials_encrypt_and_reject_newlines() {
         let dir = temp_dir("cred");
-        let conn = open_db(&dir.join("test.db"));
-        assert!(!has_uc_cookie(&conn));
-        save_uc_cookie(&conn, &dir, "  ctoken=abc; session=1  ");
-        assert!(has_uc_cookie(&conn));
-        assert_eq!(get_uc_cookie(&conn, &dir), "ctoken=abc; session=1");
-        clear_uc_cookie(&conn);
-        assert!(!has_uc_cookie(&conn));
+        let conn = open_db(&dir.join("test.db")).unwrap();
+        assert!(!has_uc_cookie(&conn, &dir).unwrap());
+        save_uc_cookie(&conn, &dir, "  ctoken=abc; session=1  ").unwrap();
+        assert!(has_uc_cookie(&conn, &dir).unwrap());
+        assert_eq!(get_uc_cookie(&conn, &dir).unwrap(), "ctoken=abc; session=1");
+        clear_uc_cookie(&conn).unwrap();
+        assert!(!has_uc_cookie(&conn, &dir).unwrap());
 
         assert!(!cloud_credential_configured(&conn, &dir, "quark").unwrap());
         save_cloud_credential(&conn, &dir, "quark", &json!({ "cookie": "k=v" })).unwrap();

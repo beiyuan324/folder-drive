@@ -157,13 +157,14 @@ pub(super) async fn parse_uc_share(state: &AppState, body: &Value) -> ApiResult<
     else {
         return Err(ApiError::bad_request("缺少分享链接"));
     };
+    uc::validate_share_origin(share_link).map_err(ApiError::bad_request)?;
     let supplied = object
         .and_then(|o| o.get("cookie"))
         .and_then(Value::as_str)
         .unwrap_or("");
     let saved = {
         let db = lock_db(&state.db)?;
-        settings::get_uc_cookie(&db, &state.paths.data_dir)
+        settings::get_uc_cookie(&db, &state.paths.data_dir)?
     };
     let cookie = if supplied.is_empty() {
         saved
@@ -209,7 +210,7 @@ pub(super) async fn list_uc_folder(state: &AppState, body: &Value) -> ApiResult<
         .unwrap_or("");
     let saved = {
         let db = lock_db(&state.db)?;
-        settings::get_uc_cookie(&db, &state.paths.data_dir)
+        settings::get_uc_cookie(&db, &state.paths.data_dir)?
     };
     let (cookies, ctoken) = cookies::merge_cookies_with_ctoken(cookies, &saved, ctoken);
     let files = uc::list_folder(&state.client, share_id, stoken, pdir, &ctoken, &cookies)
@@ -249,7 +250,7 @@ pub(super) async fn create_uc_download(state: &AppState, body: &Value) -> ApiRes
         .unwrap_or("");
     let saved = {
         let db = lock_db(&state.db)?;
-        settings::get_uc_cookie(&db, &state.paths.data_dir)
+        settings::get_uc_cookie(&db, &state.paths.data_dir)?
     };
     let (cookies, ctoken) = cookies::merge_cookies_with_ctoken(cookies, &saved, ctoken);
     let url = uc::get_download_url(

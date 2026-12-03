@@ -1,5 +1,5 @@
 import { BACKEND_DEFAULTS } from '@/constants';
-import { getServerPort } from '@/services/desktop';
+import { getServerPort, isDesktop } from '@/services/desktop';
 
 declare global {
   interface Window {
@@ -35,11 +35,12 @@ function isNetworkError(e: unknown): boolean {
 
 async function detectBase(): Promise<string> {
   if (window.__FOLDER_DRIVE_BASE__) return window.__FOLDER_DRIVE_BASE__;
-  // Tauri 环境：Rust 侧已轮询等待 port 文件，拿到后仍需确认 HTTP 真的就绪
-  const port = await getServerPort();
-  if (port !== null) {
+  if (isDesktop()) {
+    const port = await getServerPort();
+    if (port === null) throw new Error('桌面后端尚未就绪，请稍后重试');
     const base = `http://127.0.0.1:${port}`;
     if (await reachable(base, 1000)) return base;
+    throw new Error('桌面后端无法连接，请稍后重试');
   }
   // 轮询探测：并行扫 17210..17229，直到后端就绪（最长 30s），避免启动竞态永久失败
   const deadline = Date.now() + 30_000;
@@ -57,7 +58,13 @@ async function detectBase(): Promise<string> {
 
 let basePromise: Promise<string> | null = null;
 export function getBase(): Promise<string> {
-  basePromise ||= detectBase();
+  if (!basePromise) {
+    const pending = detectBase().catch((error) => {
+      if (basePromise === pending) basePromise = null;
+      throw error;
+    });
+    basePromise = pending;
+  }
   return basePromise;
 }
 

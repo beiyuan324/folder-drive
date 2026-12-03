@@ -144,8 +144,9 @@ async function downloadOne(file: DriveFile) {
   if (!share || pendingFids.value.has(pendingKey(share, file.fid))) return;
   setPending(share, [file], true);
   try {
-    await api.downloadShare(share, file);
-    message.success(`已创建任务：${file.name}`);
+    const task = await api.downloadShare(share, file);
+    if (task.gopeed_id) message.success(`已创建任务：${file.name}`);
+    else message.warning(`下载任务正在确认：${file.name}`);
   } catch (e) {
     handleDownloadError(e, share, file.name);
   } finally {
@@ -179,15 +180,17 @@ async function downloadBatch(kind: 'selected' | 'all') {
     if (!targets.length) return message.info('没有可创建的下载任务');
     setPending(share, targets, true);
     let created = 0;
+    let confirming = 0;
     for (const file of targets) {
       try {
-        await api.downloadShare(share, file);
-        created++;
+        const task = await api.downloadShare(share, file);
+        if (task.gopeed_id) created++;
+        else confirming++;
       } catch (e) {
         if (handleDownloadError(e, share, file.name)) break;
       }
     }
-    message.info(`已创建 ${created}/${targets.length} 个下载任务`);
+    message.info(`已创建 ${created}/${targets.length} 个下载任务${confirming ? `，${confirming} 个待确认` : ''}`);
     if (active.value === share) selectedFids.value = new Set();
   } catch (e) {
     message.error((e as Error).message);

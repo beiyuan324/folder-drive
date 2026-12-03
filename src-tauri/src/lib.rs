@@ -1,34 +1,40 @@
 pub mod backend;
 mod updater;
 
-use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use backend::config::{port_file_path, resolve_data_dir, storage_dir_override};
+use backend::config::{resolve_data_dir, storage_dir_override};
 use backend::winutil::{
     force_exit, reveal_in_folder as win_reveal_in_folder, strip_verbatim, terminate_process_tree,
 };
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, RunEvent, WindowEvent};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 const MAIN_LABEL: &str = "main";
 
-/// 读取后端实际监听端口。后端已在 Tauri 进程内启动，但保留文件轮询以兼容
-/// 开发服务器、启动竞态和旧数据目录。
+#[derive(Clone)]
+enum BackendStatus {
+    Starting,
+    Ready(u16),
+    Failed(String),
+}
+
+/// 读取当前 Tauri 进程启动的后端端口，避免旧端口文件指向其他进程。
 #[tauri::command]
-async fn get_server_port() -> Result<u16, String> {
-    let path = port_file_path();
-    for _ in 0..100 {
-        if let Ok(s) = fs::read_to_string(&path) {
-            if let Ok(port) = s.trim().parse::<u16>() {
-                return Ok(port);
-            }
+async fn get_server_port(child: tauri::State<'_, BackendChild>) -> Result<u16, String> {
+    for _ in 0..400 {
+        let status = child.status.lock().unwrap().clone();
+        match status {
+            BackendStatus::Ready(port) => return Ok(port),
+            BackendStatus::Failed(error) => return Err(error),
+            BackendStatus::Starting => {}
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    Err("后端端口文件未就绪".into())
+    Err("后端启动超时".into())
 }
 
 /// 在资源管理器中显示本地文件/目录：文件用 explorer /select 定位，目录直接打开。
@@ -40,6 +46,7 @@ fn reveal_in_folder(path: String) -> Result<(), String> {
 /// Tauri 退出时需要清理的 gopeed pid。Rust 后端与 UI 是同一进程。
 struct BackendChild {
     gopeed_pid: Arc<Mutex<Option<u32>>>,
+    status: Arc<Mutex<BackendStatus>>,
 }
 
 fn kill_backend(pid_sink: &Arc<Mutex<Option<u32>>>) {
@@ -101,7 +108,11 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
-fn start_backend(app: &tauri::AppHandle, pid_sink: Arc<Mutex<Option<u32>>>) {
+fn start_backend(
+    app: &tauri::AppHandle,
+    pid_sink: Arc<Mutex<Option<u32>>>,
+    status: Arc<Mutex<BackendStatus>>,
+) {
     let resource_dir = app.path().resource_dir().ok();
     let gopeed_exe = strip_verbatim(&backend::resolve_gopeed_path(resource_dir.as_deref()));
     let data_dir = resolve_data_dir();
@@ -114,11 +125,30 @@ fn start_backend(app: &tauri::AppHandle, pid_sink: Arc<Mutex<Option<u32>>>) {
         match backend::start(options).await {
             Ok(handle) => {
                 app.manage(handle.state.clone());
-                if let Err(err) = handle.wait().await {
-                    eprintln!("[tauri] Rust 后端已停止: {err}");
+                *status.lock().unwrap() = BackendStatus::Ready(handle.port);
+                let message = match handle.wait().await {
+                    Ok(()) => "Rust 后端已停止".to_string(),
+                    Err(err) => format!("Rust 后端已停止: {err}"),
+                };
+                eprintln!("[tauri] {message}");
+                *status.lock().unwrap() = BackendStatus::Failed(message);
+            }
+            Err(err) => {
+                let message = format!("Rust 后端启动失败: {err}");
+                eprintln!("[tauri] {message}");
+                *status.lock().unwrap() = BackendStatus::Failed(message);
+                if err.kind.as_deref() == Some(backend::DATA_DIRECTORY_IN_USE) {
+                    if let Some(window) = app.get_webview_window(MAIN_LABEL) {
+                        let _ = window.hide();
+                    }
+                    let exit_app = app.clone();
+                    app.dialog()
+                        .message(err.message)
+                        .title("folder-drive")
+                        .kind(MessageDialogKind::Warning)
+                        .show(move |_| exit_app.exit(1));
                 }
             }
-            Err(err) => eprintln!("[tauri] Rust 后端启动失败: {err}"),
         }
     });
 }
@@ -131,10 +161,12 @@ pub fn run() {
         .manage(updater::AppUpdater::default())
         .setup(|app| {
             let pid_sink = Arc::new(Mutex::new(None));
+            let status = Arc::new(Mutex::new(BackendStatus::Starting));
             app.manage(BackendChild {
                 gopeed_pid: pid_sink.clone(),
+                status: status.clone(),
             });
-            start_backend(app.handle(), pid_sink);
+            start_backend(app.handle(), pid_sink, status);
             if let Err(err) = setup_tray(app.handle()) {
                 eprintln!("[tauri] 托盘创建失败: {err}");
             }

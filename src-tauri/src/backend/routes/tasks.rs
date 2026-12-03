@@ -50,7 +50,7 @@ pub async fn create_task(
 }
 
 pub async fn task_config(State(state): State<Arc<AppState>>) -> ApiResult<Json<Value>> {
-    Ok(Json(json!(state.tasks.get_config())))
+    Ok(Json(json!(state.tasks.get_config()?)))
 }
 
 pub async fn update_task_config(

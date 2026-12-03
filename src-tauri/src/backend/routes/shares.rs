@@ -112,7 +112,9 @@ pub async fn uc_download(
 
 pub async fn cookie_status(State(state): State<Arc<AppState>>) -> ApiResult<Json<Value>> {
     let db = lock_db(&state.db)?;
-    Ok(Json(json!({ "hasCookie": settings::has_uc_cookie(&db) })))
+    Ok(Json(
+        json!({ "hasCookie": settings::has_uc_cookie(&db, &state.paths.data_dir)? }),
+    ))
 }
 
 pub async fn save_cookie(
@@ -128,12 +130,12 @@ pub async fn save_cookie(
         return Err(ApiError::bad_request("Cookie 不能为空"));
     }
     let db = lock_db(&state.db)?;
-    settings::save_uc_cookie(&db, &state.paths.data_dir, cookie);
+    settings::save_uc_cookie(&db, &state.paths.data_dir, cookie)?;
     Ok(Json(json!({ "ok": true })))
 }
 
 pub async fn clear_cookie(State(state): State<Arc<AppState>>) -> ApiResult<Json<Value>> {
     let db = lock_db(&state.db)?;
-    settings::clear_uc_cookie(&db);
+    settings::clear_uc_cookie(&db)?;
     Ok(Json(json!({ "ok": true })))
 }

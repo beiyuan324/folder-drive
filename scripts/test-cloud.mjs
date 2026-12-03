@@ -92,6 +92,12 @@ try {
         assert.equal(body.stoken, 'uc-share-token');
         return json(res, { data: [{ download_url: blob('uc', 'uc-file.bin') }] });
       }
+      if (host === 'pc-api.uc.cn' && url.pathname === '/1/clouddrive/share/sharepage/detail') {
+        assert.equal(scenario, 'uc-page-error');
+        if (p._page === '1') return json(res, { data: { list: Array.from({ length: 50 },
+          (_, i) => ({ fid: 'uc-' + i, file_name: 'uc-' + i, file: true })) } });
+        return json(res, { code: 500, message: '分页失败' });
+      }
       if (scenario === 'http403') return json(res, {}, 403);
       if (scenario === 'expired') return json(res, host.includes('quark') ? { code: '31001', message: '登录失效' }
         : host.includes('baidu') ? { errno: '-6', errmsg: '登录失效' } : { error_code: '9', error_description: 'captcha token expired' });

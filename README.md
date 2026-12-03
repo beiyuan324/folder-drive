@@ -55,7 +55,7 @@ npm run tauri:build
 npm run dev
 ```
 
-后端监听 `127.0.0.1`，Vite 默认监听 `5173`，浏览器访问 <http://localhost:5173>。也可以单独启动后端：
+后端监听 `127.0.0.1`，Vite 默认监听 `5173`，浏览器访问 <http://localhost:5173>。同一数据目录只能由一个 folder-drive 后端使用；再次启动时会提示先退出已有实例。也可以单独启动后端：
 
 ```bash
 npm run dev:backend

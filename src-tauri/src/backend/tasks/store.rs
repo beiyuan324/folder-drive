@@ -104,10 +104,10 @@ pub(super) fn list_active_with_gopeed(db: &Connection) -> ApiResult<Vec<TaskRow>
     )
 }
 
-pub(super) fn list_unfinished_with_gopeed(db: &Connection) -> ApiResult<Vec<TaskRow>> {
+pub(super) fn list_unfinished_for_sync(db: &Connection) -> ApiResult<Vec<TaskRow>> {
     query_rows(
         db,
-        "WHERE gopeed_id != '' AND status NOT IN ('done','replaced')",
+        "WHERE (gopeed_id != '' AND status NOT IN ('done','replaced')) OR (gopeed_id = '' AND status = 'queued')",
     )
 }
 
@@ -122,7 +122,7 @@ pub(super) fn count_active(db: &Connection) -> ApiResult<i64> {
 
 pub(super) fn count_unfinished_engine(db: &Connection) -> ApiResult<i64> {
     db.query_row(
-        "SELECT COUNT(*) FROM tasks WHERE gopeed_id != '' AND status NOT IN ('done','replaced')",
+        "SELECT COUNT(*) FROM tasks WHERE status NOT IN ('done','replaced') AND (gopeed_id != '' OR (status IN ('queued','running') AND metadata LIKE '%\"pendingGopeed\"%'))",
         [],
         |row| row.get(0),
     )
@@ -131,7 +131,7 @@ pub(super) fn count_unfinished_engine(db: &Connection) -> ApiResult<i64> {
 
 pub(super) fn has_sync_work(db: &Connection) -> bool {
     db.query_row(
-        "SELECT 1 FROM tasks WHERE gopeed_id != '' AND status IN ('queued','running') LIMIT 1",
+        "SELECT 1 FROM tasks WHERE status IN ('queued','running') AND (gopeed_id != '' OR metadata LIKE '%\"pendingGopeed\"%') LIMIT 1",
         [],
         |_r| Ok(1i64),
     )
@@ -172,19 +172,41 @@ pub(super) fn update_target_dir(db: &Connection, id: i64, target_dir: &str) -> A
 }
 
 pub(super) fn mark_gopeed_attached(db: &Connection, id: i64, gopeed_id: &str) -> ApiResult<()> {
+    let row = read_row(db, id)?.ok_or_else(|| ApiError::not_found("任务不存在"))?;
+    let mut metadata: Value = if row.metadata.is_empty() {
+        json!({})
+    } else {
+        serde_json::from_str(&row.metadata)
+            .map_err(|error| ApiError::internal(format!("任务元数据损坏: {error}")))?
+    };
+    let _ = metadata
+        .as_object_mut()
+        .ok_or_else(|| ApiError::internal("任务元数据格式错误"))?
+        .remove("pendingGopeed");
     db.execute(
-        "UPDATE tasks SET gopeed_id = ?1, status = 'queued', updated_at = ?2 WHERE id = ?3",
-        params![gopeed_id, now_iso(), id],
+        "UPDATE tasks SET gopeed_id = ?1, status = 'queued', error = '', metadata = ?2, updated_at = ?3 WHERE id = ?4",
+        params![gopeed_id, metadata.to_string(), now_iso(), id],
     )
     .map_err(ApiError::from_db)?;
     Ok(())
 }
 
-pub(super) fn mark_error(db: &Connection, id: i64, error: &str) {
-    let _ = db.execute(
+pub(super) fn mark_pending(db: &Connection, id: i64, message: &str) -> ApiResult<()> {
+    db.execute(
+        "UPDATE tasks SET status = 'queued', speed = 0, error = ?1, updated_at = ?2 WHERE id = ?3",
+        params![message, now_iso(), id],
+    )
+    .map_err(ApiError::from_db)?;
+    Ok(())
+}
+
+pub(super) fn mark_error(db: &Connection, id: i64, error: &str) -> ApiResult<()> {
+    db.execute(
         "UPDATE tasks SET status = 'error', error = ?1, updated_at = ?2 WHERE id = ?3",
         params![error, now_iso(), id],
-    );
+    )
+    .map_err(ApiError::from_db)?;
+    Ok(())
 }
 
 pub(super) fn mark_status(db: &Connection, id: i64, status: &str) -> ApiResult<()> {
@@ -196,11 +218,13 @@ pub(super) fn mark_status(db: &Connection, id: i64, status: &str) -> ApiResult<(
     Ok(())
 }
 
-pub(super) fn mark_cookie_expired(db: &Connection, id: i64, message: &str) {
-    let _ = db.execute(
-        "UPDATE tasks SET status = 'cookie_expired', error = ?1, updated_at = ?2 WHERE id = ?3",
+pub(super) fn mark_cookie_expired(db: &Connection, id: i64, message: &str) -> ApiResult<()> {
+    db.execute(
+        "UPDATE tasks SET status = 'cookie_expired', speed = 0, error = ?1, updated_at = ?2 WHERE id = ?3",
         params![message, now_iso(), id],
-    );
+    )
+    .map_err(ApiError::from_db)?;
+    Ok(())
 }
 
 pub(super) fn update_metadata(db: &Connection, id: i64, metadata: &Value) {
@@ -221,8 +245,8 @@ pub(super) fn update_sync_state(
     speed: i64,
     finished_at: Option<&str>,
     error: &str,
-) {
-    let _ = db.execute(
+) -> ApiResult<()> {
+    db.execute(
         "UPDATE tasks SET status = ?1, progress = ?2, speed = ?3,
             finished_at = COALESCE(?4, finished_at), error = ?5, updated_at = ?6
          WHERE id = ?7 AND (status != ?8 OR progress != ?9 OR speed != ?10 OR error != ?11)",
@@ -239,7 +263,9 @@ pub(super) fn update_sync_state(
             speed,
             error
         ],
-    );
+    )
+    .map_err(ApiError::from_db)?;
+    Ok(())
 }
 
 pub(super) fn update_refreshed_uc(
@@ -248,8 +274,8 @@ pub(super) fn update_refreshed_uc(
     gopeed_id: &str,
     source_url: &str,
     metadata: &Value,
-) {
-    let _ = db.execute(
+) -> ApiResult<()> {
+    db.execute(
         "UPDATE tasks SET gopeed_id = ?1, status = 'queued', error = '', source_url = ?2, metadata = ?3, updated_at = ?4 WHERE id = ?5",
         params![
             gopeed_id,
@@ -258,19 +284,30 @@ pub(super) fn update_refreshed_uc(
             now_iso(),
             id
         ],
-    );
+    )
+    .map_err(ApiError::from_db)?;
+    Ok(())
 }
 
-pub(super) fn update_refresh_error(db: &Connection, id: i64, error: &str, metadata: &Value) {
-    let _ = db.execute(
-        "UPDATE tasks SET error = ?1, metadata = ?2, updated_at = ?3 WHERE id = ?4",
+pub(super) fn update_refresh_error(
+    db: &Connection,
+    id: i64,
+    status: &str,
+    error: &str,
+    metadata: &Value,
+) -> ApiResult<()> {
+    db.execute(
+        "UPDATE tasks SET status = ?1, speed = 0, error = ?2, metadata = ?3, updated_at = ?4 WHERE id = ?5",
         params![
+            status,
             error,
             serde_json::to_string(metadata).unwrap_or_else(|_| "{}".to_string()),
             now_iso(),
             id
         ],
-    );
+    )
+    .map_err(ApiError::from_db)?;
+    Ok(())
 }
 
 pub(super) fn delete_by_id(db: &Connection, id: i64) -> ApiResult<()> {
@@ -350,7 +387,7 @@ mod tests {
             random_u64()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        let conn = open_db(&dir.join("test.db"));
+        let conn = open_db(&dir.join("test.db")).unwrap();
         let id = insert_queued(
             &conn,
             "url",
@@ -373,7 +410,8 @@ mod tests {
             0,
             Some("2026-01-01T00:00:00.000Z"),
             "",
-        );
+        )
+        .unwrap();
         assert_eq!(count_active(&conn).unwrap(), 0);
         assert_eq!(list_history(&conn).unwrap().len(), 1);
         assert_eq!(clear_history(&conn).unwrap(), 1);

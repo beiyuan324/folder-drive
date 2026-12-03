@@ -60,7 +60,9 @@ onActivated(load);
 
 async function reDownload(t: TaskItem) {
   try {
-    message.success(await tasks.redownload(t));
+    const result = await tasks.redownload(t);
+    if (result.includes('正在确认')) message.warning(result);
+    else message.success(result);
   } catch (e) {
     message.error(getErrorMessage(e));
   }
