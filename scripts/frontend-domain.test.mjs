@@ -164,9 +164,9 @@ test('历史重下使用当前会话并保留旧 UC 记录的目录遍历', asyn
           ? [{ fid: 'dir', file: false }, { fid: 'child', file: false }]
           : [{ fid: 'file', name: 'new.bin', size: 20, file: true, share_fid_token: 'new-file-token' }] };
       },
-      ucDownload: async (body) => { calls.push(body); },
-      redownloadShare: async (id) => { calls.push(id); },
-      createTask: async (body) => { calls.push(body); },
+      ucDownload: async (body) => { calls.push(body); return { gopeed_id: 'g1' }; },
+      redownloadShare: async (id) => { calls.push(id); return { gopeed_id: 'g1' }; },
+      createTask: async (body) => { calls.push(body); return { gopeed_id: 'g1' }; },
     });
     const oldUc = { source: 'uc', metadata: { uc: { shareLink, fid: 'file' } } };
     assert.equal(await redownload(oldUc), '已创建重新下载任务');
