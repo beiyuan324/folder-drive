@@ -80,7 +80,7 @@ function clearAll() {
     negativeText: '取消',
     onPositiveClick: async () => {
       try {
-        const r = await api.clearHistory();
+        const r = await tasks.clearHistory();
         history.value = [];
         message.success(`已清空 ${r.deleted} 条记录`);
       } catch (e) {

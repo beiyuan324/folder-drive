@@ -6,6 +6,7 @@ import { useMessage, useDialog, NButton, NIcon, NInput, NAlert, NEmpty, NSpin, N
 import { PhPlay as ParseIcon, PhDownloadSimple as DownloadIcon,
   PhFolderOpen as FolderOpenIcon } from '@phosphor-icons/vue';
 import { api } from '@/api';
+import { useTasksStore } from '@/stores/tasks';
 import { DRIVE_NAMES as driveNames } from '@/constants';
 import {
   attachParentId,
@@ -20,6 +21,7 @@ import FileIcon from '@/components/FileIcon.vue';
 const message = useMessage();
 const dialog = useDialog();
 const router = useRouter();
+const tasks = useTasksStore();
 const shareText = ref('');
 const parsing = ref(false);
 const parsed = ref<DriveParseResult[]>([]);
@@ -144,7 +146,7 @@ async function downloadOne(file: DriveFile) {
   if (!share || pendingFids.value.has(pendingKey(share, file.fid))) return;
   setPending(share, [file], true);
   try {
-    const task = await api.downloadShare(share, file);
+    const task = await tasks.downloadShare(share, file);
     if (task.gopeed_id) message.success(`已创建任务：${file.name}`);
     else message.warning(`下载任务正在确认：${file.name}`);
   } catch (e) {
@@ -183,7 +185,7 @@ async function downloadBatch(kind: 'selected' | 'all') {
     let confirming = 0;
     for (const file of targets) {
       try {
-        const task = await api.downloadShare(share, file);
+        const task = await tasks.downloadShare(share, file);
         if (task.gopeed_id) created++;
         else confirming++;
       } catch (e) {

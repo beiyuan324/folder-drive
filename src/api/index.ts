@@ -73,20 +73,6 @@ export const api = {
   // UC 网盘解析
   ucParse: (shareLink: string, cookie?: string) =>
     requestJson<UcParseResult>('POST', '/api/uc/parse', { shareLink, cookie }),
-  ucDownload: (payload: {
-    shareId: string;
-    stoken: string;
-    fid: string;
-    shareFidToken: string;
-    filename: string;
-    size: number;
-    ctoken: string;
-    cookies: string;
-    shareLink: string;
-    connections?: number;
-    parentFid?: string | null;
-  }) => requestJson<TaskItem>('POST', '/api/uc/download', payload),
-
   // 官方网盘分享：保留 UC 接口，其余平台仅由 Rust 请求各自官网。
   parseShare: (shareLink: string): Promise<DriveParseResult> =>
     /https?:\/\/(?:drive|fast)\.uc\.cn\//i.test(shareLink)
@@ -108,7 +94,11 @@ export const api = {
           session: share.session,
           pdirFid,
         }),
-  downloadShare: (share: DriveShare, file: DriveFile): Promise<TaskItem> =>
+  downloadShare: (
+    share: DriveShare,
+    file: DriveFile,
+    parentFid: string | null | undefined = file.parent_id,
+  ): Promise<TaskItem> =>
     share.platform === 'uc'
       ? requestJson('POST', '/api/uc/download', {
           shareId: share.shareId,
@@ -120,7 +110,7 @@ export const api = {
           shareFidToken: file.share_fid_token,
           filename: file.name,
           size: file.size,
-          parentFid: file.parent_id,
+          parentFid,
         })
       : requestJson('POST', '/api/cloud/download', {
           platform: share.platform,

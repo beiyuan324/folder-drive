@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { api } from '@/api';
-import type { TaskItem, TaskSource } from '@/types';
+import type { DriveFile, DriveShare, TaskItem } from '@/types';
 
 export const useTasksStore = defineStore('tasks', () => {
   const tasks = ref<TaskItem[]>([]);
@@ -59,35 +59,40 @@ export const useTasksStore = defineStore('tasks', () => {
   }
 
   // 已完成的写入使在途轮询失效，等待覆盖该写入的下一次读取。
-  function refreshAfterWrite() {
+  async function writeTask<T>(request: Promise<T>): Promise<T> {
+    const result = await request;
     mutationVersion++;
-    return refresh();
+    await refresh();
+    return result;
   }
 
-  async function create(payload: { source: TaskSource; url?: string; torrentId?: number; torrentName?: string }) {
-    const row = await api.createTask(payload);
-    await refreshAfterWrite();
-    return row;
+  function create(payload: Parameters<typeof api.createTask>[0]) {
+    return writeTask(api.createTask(payload));
   }
 
-  async function pause(id: number) {
-    await api.pauseTask(id);
-    await refreshAfterWrite();
+  function pause(id: number) {
+    return writeTask(api.pauseTask(id));
   }
 
-  async function resume(id: number) {
-    await api.resumeTask(id);
-    await refreshAfterWrite();
+  function resume(id: number) {
+    return writeTask(api.resumeTask(id));
   }
 
-  async function remove(id: number, force = false) {
-    await api.deleteTask(id, force);
-    await refreshAfterWrite();
+  function remove(id: number, force = false) {
+    return writeTask(api.deleteTask(id, force));
+  }
+
+  function downloadShare(share: DriveShare, file: DriveFile, parentFid?: string | null) {
+    return writeTask(api.downloadShare(share, file, parentFid));
+  }
+
+  function clearHistory() {
+    return writeTask(api.clearHistory());
   }
 
   async function redownload(t: TaskItem): Promise<string> {
     if (t.source === 'quark' || t.source === 'baidu' || t.source === 'xunlei') {
-      const task = await api.redownloadShare(t.id);
+      const task = await writeTask(api.redownloadShare(t.id));
       return task.gopeed_id ? '已重新解析官方直链并创建任务' : '重新下载任务正在确认';
     }
     if (t.source === 'uc') {
@@ -109,21 +114,10 @@ export const useTasksStore = defineStore('tasks', () => {
         else pending.push(...result.files.filter((x) => !x.file).map((x) => x.fid));
       }
       if (!f) throw new Error('分享中已找不到该文件');
-      const task = await api.ucDownload({
-        shareId: r.shareId,
-        stoken: r.session.stoken,
-        fid: f.fid,
-        shareFidToken: f.share_fid_token,
-        filename: f.name,
-        size: f.size,
-        ctoken: r.session.ctoken,
-        cookies: r.session.cookies,
-        shareLink: r.shareLink,
-        parentFid,
-      });
+      const task = await downloadShare(r, f, parentFid);
       return task.gopeed_id ? '已创建重新下载任务' : '重新下载任务正在确认';
     }
-    const task = await api.createTask({ source: t.source, url: t.source_url });
+    const task = await create({ source: t.source, url: t.source_url });
     return task.gopeed_id ? '已创建重新下载任务' : '重新下载任务正在确认';
   }
 
@@ -150,5 +144,8 @@ export const useTasksStore = defineStore('tasks', () => {
     }
   }
 
-  return { tasks, loading, refresh, create, pause, resume, remove, redownload, startPolling, stopPolling };
+  return {
+    tasks, loading, refresh, create, pause, resume, remove,
+    downloadShare, redownload, clearHistory, startPolling, stopPolling,
+  };
 });

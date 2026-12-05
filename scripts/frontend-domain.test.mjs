@@ -147,8 +147,10 @@ test('任务写入完成后跳过旧轮询并合并后续刷新', async () => {
 test('历史重下使用当前会话并保留旧 UC 记录的目录遍历', async () => {
   const mods = await loadCompiledFrontendModules();
   try {
-    const { redownload } = mods.useTasksStore(createPinia());
+    const store = mods.useTasksStore(createPinia());
+    const { redownload } = store;
     const calls = [];
+    let reads = 0;
     const shareLink = 'https://drive.uc.cn/s/history';
     const share = {
       platform: 'uc', shareId: 'history', shareLink, pdirFid: null,
@@ -156,6 +158,7 @@ test('历史重下使用当前会话并保留旧 UC 记录的目录遍历', asyn
       files: [{ fid: 'dir', file: false }],
     };
     Object.assign(mods.api, {
+      listTasks: async () => [{ id: ++reads, status: 'queued' }],
       ucParse: async (link) => { assert.equal(link, shareLink); return share; },
       listShareFolder: async (current, dir) => {
         assert.equal(current, share);
@@ -164,25 +167,67 @@ test('历史重下使用当前会话并保留旧 UC 记录的目录遍历', asyn
           ? [{ fid: 'dir', file: false }, { fid: 'child', file: false }]
           : [{ fid: 'file', name: 'new.bin', size: 20, file: true, share_fid_token: 'new-file-token' }] };
       },
-      ucDownload: async (body) => { calls.push(body); return { gopeed_id: 'g1' }; },
+      downloadShare: async (current, file, parentFid) => {
+        assert.equal(current, share);
+        calls.push({ file, parentFid });
+        return { gopeed_id: 'g1' };
+      },
       redownloadShare: async (id) => { calls.push(id); return { gopeed_id: 'g1' }; },
       createTask: async (body) => { calls.push(body); return { gopeed_id: 'g1' }; },
     });
     const oldUc = { source: 'uc', metadata: { uc: { shareLink, fid: 'file' } } };
     assert.equal(await redownload(oldUc), '已创建重新下载任务');
+    assert.deepEqual(store.tasks, [{ id: 1, status: 'queued' }]);
     assert.deepEqual(calls.splice(0), ['dir', 'child', {
-      shareId: 'history', stoken: 'new-share-token', fid: 'file', shareFidToken: 'new-file-token',
-      filename: 'new.bin', size: 20, ctoken: 'new-cookie-token', cookies: 'fixture=1',
-      shareLink, parentFid: 'child',
+      file: { fid: 'file', name: 'new.bin', size: 20, file: true, share_fid_token: 'new-file-token' },
+      parentFid: 'child',
     }]);
     await assert.rejects(redownload({ source: 'uc' }), /缺少原始分享链接/);
     await assert.rejects(redownload({
       source: 'uc', metadata: { uc: { shareLink, fid: 'missing' } },
     }), /分享中已找不到该文件/);
     assert.deepEqual(calls.splice(0), ['dir', 'child']);
+    assert.equal(reads, 1);
     assert.equal(await redownload({ source: 'quark', id: 71 }), '已重新解析官方直链并创建任务');
+    assert.deepEqual(store.tasks, [{ id: 2, status: 'queued' }]);
     await redownload({ source: 'url', source_url: 'https://example.test/file' });
+    assert.deepEqual(store.tasks, [{ id: 3, status: 'queued' }]);
     assert.deepEqual(calls, [71, { source: 'url', url: 'https://example.test/file' }]);
+  } finally {
+    await rm(mods.outRoot, { recursive: true, force: true });
+  }
+});
+
+test('下载分享与清空历史共用任务快照失效规则', async () => {
+  const mods = await loadCompiledFrontendModules();
+  try {
+    const tasks = mods.useTasksStore(createPinia());
+    const stale = Promise.withResolvers();
+    const share = { platform: 'quark', shareId: 'fixture' };
+    const file = { fid: 'file' };
+    const created = { id: 9, status: 'queued' };
+    let reads = 0;
+    Object.assign(mods.api, {
+      listTasks: async () => {
+        if (++reads === 1) return stale.promise;
+        assert.deepEqual(tasks.tasks, []);
+        return [created];
+      },
+      downloadShare: async (current, target) => {
+        assert.equal(current, share);
+        assert.equal(target, file);
+        return created;
+      },
+      clearHistory: async () => ({ deleted: 1 }),
+    });
+    const poll = tasks.refresh();
+    const download = tasks.downloadShare(share, file);
+    const clear = tasks.clearHistory();
+    await new Promise(setImmediate);
+    stale.resolve([{ id: 1, status: 'done' }]);
+    assert.deepEqual(await Promise.all([poll, download, clear]), [undefined, created, { deleted: 1 }]);
+    assert.equal(reads, 2);
+    assert.deepEqual(tasks.tasks, [created]);
   } finally {
     await rm(mods.outRoot, { recursive: true, force: true });
   }

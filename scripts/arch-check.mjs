@@ -80,6 +80,9 @@ const ALLOWED_LAYERS = {
 };
 
 const FORBIDDEN_API_EXPORTS = new Set(['formatSize', 'formatSpeed', 'revealInFolder']);
+const TASK_WRITE_METHODS = new Set([
+  'createTask', 'pauseTask', 'resumeTask', 'deleteTask', 'downloadShare', 'redownloadShare', 'clearHistory',
+]);
 const IGNORED_TRACKED_FILES = ['AGENTS.md', 'AGENT.md', 'HANDOVER.md', 'ucAuth.txt'];
 
 function toPosix(pathValue) {
@@ -371,6 +374,34 @@ function checkFrontend(rootDir, violations) {
             }
           }
         }
+      }
+
+      if (relPath !== 'src/stores/tasks.ts' && layer !== 'api') {
+        const apiNames = new Set();
+        for (const statement of sourceFile.statements) {
+          if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)
+            || resolveInternalModule(rootDir, absPath, statement.moduleSpecifier.text, existingSet) !== 'src/api/index.ts') {
+            continue;
+          }
+          const bindings = statement.importClause?.namedBindings;
+          if (bindings && ts.isNamedImports(bindings)) {
+            for (const binding of bindings.elements) {
+              if ((binding.propertyName ?? binding.name).text === 'api') apiNames.add(binding.name.text);
+            }
+          }
+        }
+        function checkTaskWrite(node) {
+          if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
+            && ts.isIdentifier(node.expression) && apiNames.has(node.expression.text)) {
+            const method = ts.isPropertyAccessExpression(node) ? node.name.text
+              : ts.isStringLiteral(node.argumentExpression) ? node.argumentExpression.text : null;
+            if (TASK_WRITE_METHODS.has(method)) {
+              violations.push(`[frontend-task-writes] ${relPath}: ${method} 必须经由 src/stores/tasks.ts`);
+            }
+          }
+          ts.forEachChild(node, checkTaskWrite);
+        }
+        if (apiNames.size) checkTaskWrite(sourceFile);
       }
 
       const specifiers = collectSpecifiersFromSource(sourceFile);

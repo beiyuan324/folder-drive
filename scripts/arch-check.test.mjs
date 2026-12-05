@@ -76,6 +76,22 @@ test('领域规则不能直接依赖 HTTP 接口', async () => {
   }
 });
 
+test('任务写入由任务 store 持有，任务读取可直连 API', async () => {
+  const dir = await createFixtureRepo({
+    'src/api/index.ts': 'export const api = {};',
+    'src/stores/tasks.ts': "import { api } from '@/api'; void api.createTask;",
+    'src/views/BadWrite.vue': "<script setup>import { api as localApi } from '../api'; void localApi['clearHistory'];</script>",
+    'src/views/History.vue': "<script setup>import { api } from '@/api'; void api.history;</script>",
+  });
+  try {
+    assert.deepEqual(runArchChecks(dir).violations, [
+      '[frontend-task-writes] src/views/BadWrite.vue: clearHistory 必须经由 src/stores/tasks.ts',
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('检出前端同层模块循环依赖', async () => {
   const dir = await createFixtureRepo({
     'src/utils/a.ts': "import { b } from './b';\nexport const a = () => b();\n",
