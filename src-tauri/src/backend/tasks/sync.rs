@@ -620,8 +620,8 @@ mod tests {
     use serde_json::json;
 
     use crate::backend::{
-        cloud::uc::UcSession, config::Storage, db, gopeed::GopeedManager, update_gate::UpdateGate,
-        util::direct_client,
+        cloud::uc::UcSession, config::Storage, db, gopeed::GopeedManager,
+        http_client::direct_client, update_gate::UpdateGate,
     };
 
     async fn refresh_fixture(

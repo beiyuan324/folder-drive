@@ -499,9 +499,9 @@ function checkRust(rootDir, violations) {
         `[rust-primitive-boundary] ${relPath}: aes_gcm 仅允许使用在 src-tauri/src/backend/crypto.rs`,
       );
     }
-    if (/\breqwest::Client::(new|builder)\b/.test(code) && relPath !== 'src-tauri/src/backend/mod.rs') {
+    if (/\breqwest::Client::(new|builder)\b/.test(code) && relPath !== 'src-tauri/src/backend/http_client.rs') {
       violations.push(
-        `[rust-primitive-boundary] ${relPath}: 禁止直接构造 reqwest::Client，请复用 backend::http_client_builder()`,
+        `[rust-primitive-boundary] ${relPath}: 禁止直接构造 reqwest::Client，请使用 backend/http_client.rs 的构造入口`,
       );
     }
     if (

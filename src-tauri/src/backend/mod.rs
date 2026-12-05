@@ -18,6 +18,7 @@ pub mod db;
 pub mod error;
 pub mod files;
 pub mod gopeed;
+mod http_client;
 pub mod models;
 pub mod routes;
 pub mod settings;
@@ -32,15 +33,11 @@ use access_log::AccessLog;
 use config::{default_storage_dir, Paths, Storage};
 use error::{ApiError, ApiResult};
 use gopeed::{GopeedManager, GopeedSpawner};
+use http_client::direct_client;
+pub use http_client::http_client_builder;
 use settings::get_storage_dir;
 use tasks::TaskService;
-use util::{direct_client, resolve_path};
-
-// 与更新器共用 Ring；已初始化时保留现有提供者，避免依赖更新器的启动顺序。
-pub fn http_client_builder() -> reqwest::ClientBuilder {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    reqwest::Client::builder()
-}
+use util::resolve_path;
 
 include!(concat!(env!("OUT_DIR"), "/backend_defaults.rs"));
 

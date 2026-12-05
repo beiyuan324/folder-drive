@@ -11,7 +11,8 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::broadcast;
 
-use super::util::{direct_client, encode_uri_component, random_hex};
+use super::http_client::direct_client;
+use super::util::{encode_uri_component, random_hex};
 use super::winutil::{terminate_pid, CREATE_NO_WINDOW};
 
 const HOST: &str = "127.0.0.1";
@@ -615,7 +616,7 @@ fn free_port() -> std::io::Result<u16> {
 
 #[cfg(test)]
 mod tests {
-    use super::GopeedManager;
+    use super::{direct_client, GopeedManager};
     use std::time::Duration;
 
     #[test]
@@ -702,7 +703,7 @@ mod tests {
             Storage::new(std::env::temp_dir()),
             std::env::temp_dir(),
             manager,
-            crate::backend::util::direct_client(),
+            direct_client(),
             Duration::from_secs(2),
             UpdateGate::default(),
         );
@@ -773,7 +774,7 @@ mod tests {
             Storage::new(storage),
             root.clone(),
             manager,
-            crate::backend::util::direct_client(),
+            direct_client(),
             Duration::from_secs(2),
             UpdateGate::default(),
         );
@@ -855,7 +856,7 @@ mod tests {
             Storage::new(storage),
             root.clone(),
             manager,
-            crate::backend::util::direct_client(),
+            direct_client(),
             Duration::from_secs(2),
             UpdateGate::default(),
         );

@@ -47,3 +47,7 @@ Windows 复合动作从所检出应用源码的 `build-deps/gopeed.json` 获取�
 ## JSON 请求与表单上传共用 HTTP 传输
 
 `src/api/client.ts` 持有后端发现、响应解析、错误分类和重试。同一条传输路径服务 JSON 与 multipart，调用方只组装请求。网络中断只使本次请求使用的地址缓存失效，保留并行请求发现的新地址。GET 与 HEAD 继续按原间隔重试，每次提交的写请求只发送一次。针对上传路径的测试在旧实现复现重启后继续请求旧端口，新实现验证下一次手动提交重新发现后端。
+
+## 出站 HTTP 客户端独立于应用装配
+
+`backend/http_client.rs` 持有 TLS 构造和直连策略。Gopeed 和后端装配使用直连客户端，UC 分享页仍通过专用重定向策略读取中间响应。外部集成测试使用原 `backend::http_client_builder` 入口配置测试证书，CI 守护底层构造归属。

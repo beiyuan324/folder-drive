@@ -11,13 +11,6 @@ use serde_json::Value;
 use super::error::{ApiError, ApiResult};
 use super::winutil::strip_verbatim;
 
-pub fn direct_client() -> reqwest::Client {
-    super::http_client_builder()
-        .no_proxy()
-        .build()
-        .expect("reqwest client")
-}
-
 /// 生成系统密码学随机 u64。
 pub fn random_u64() -> u64 {
     OsRng.next_u64()

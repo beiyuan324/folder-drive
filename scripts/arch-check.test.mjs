@@ -130,6 +130,7 @@ test('检出 types 运行时声明、硬编码 ucd2-* 及 api 禁止导出', asy
 test('检出 Rust 跨层 SQL 表访问与底层原语越界', async () => {
   const dir = await createFixtureRepo({
     'src-tauri/src/backend/routes/bad.rs': 'fn f() { let _ = "SELECT * FROM tasks"; }\n',
+    'src-tauri/src/backend/http_client.rs': 'fn mk() { let _ = reqwest::Client::builder(); }\n',
     'src-tauri/src/backend/bad.rs': `
       use aes_gcm::Aes256Gcm;
       fn mk() { let _ = reqwest::Client::new(); }
@@ -141,7 +142,9 @@ test('检出 Rust 跨层 SQL 表访问与底层原语越界', async () => {
     assert.equal(result.ok, false);
     assert.ok(result.violations.some((v) => v.includes('[rust-table-ownership]') && v.includes('tasks')));
     assert.ok(result.violations.some((v) => v.includes('[rust-primitive-boundary]') && v.includes('aes_gcm')));
-    assert.ok(result.violations.some((v) => v.includes('[rust-primitive-boundary]') && v.includes('reqwest::Client')));
+    const clients = result.violations.filter((v) => v.includes('直接构造 reqwest::Client'));
+    assert.equal(clients.length, 1);
+    assert.match(clients[0], /backend\/bad\.rs/);
     assert.ok(result.violations.some((v) => v.includes('[rust-primitive-boundary]') && v.includes('winutil.rs')));
   } finally {
     await rm(dir, { recursive: true, force: true });

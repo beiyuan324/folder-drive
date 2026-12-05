@@ -6,7 +6,7 @@ use reqwest::{Client, Method, RequestBuilder};
 use serde_json::Value;
 
 use crate::backend::error::{ApiError, ApiResult};
-use crate::backend::http_client_builder;
+use crate::backend::http_client::direct_client_builder;
 use crate::backend::util::json_text;
 
 use super::platform_name;
@@ -14,9 +14,8 @@ use super::platform_name;
 pub const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 pub fn no_redirect_client() -> Result<Client, String> {
-    http_client_builder()
+    direct_client_builder()
         .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
         .build()
         .map_err(|e| e.to_string())
 }
