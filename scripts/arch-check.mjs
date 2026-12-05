@@ -539,7 +539,20 @@ function checkEngineeringBaseline(rootDir, violations) {
     violations.push('[version-sync] 缺少 package.json');
   }
   if (existsSync(tauriConfPath)) {
-    versions['src-tauri/tauri.conf.json'] = JSON.parse(readFileSync(tauriConfPath, 'utf8')).version;
+    const config = JSON.parse(readFileSync(tauriConfPath, 'utf8'));
+    versions['src-tauri/tauri.conf.json'] = config.version;
+    const manifestPath = join(rootDir, 'build-deps/gopeed.json');
+    if (!existsSync(manifestPath)) {
+      violations.push('[tauri-resources] 缺少 build-deps/gopeed.json');
+    } else {
+      const { destination } = JSON.parse(readFileSync(manifestPath, 'utf8'));
+      const resources = Object.entries(config.bundle?.resources ?? {});
+      const [source, target] = resources[0] ?? [];
+      if (!destination || resources.length !== 1 || source !== '../' + destination
+        || target !== 'gopeed-web.exe' || config.bundle?.externalBin?.length) {
+        violations.push('[tauri-resources] 安装包只允许清单指定的 Gopeed 资源，禁止配置 sidecar');
+      }
+    }
   } else {
     violations.push('[version-sync] 缺少 src-tauri/tauri.conf.json');
   }

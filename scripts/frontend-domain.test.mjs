@@ -90,7 +90,7 @@ test('设置表单的下载默认值和输入范围来自后端配置', async ()
 test('全局样式在 Vite 开发模式编译为明暗主题变量', async () => {
   const vite = await createServer({
     root: repoRoot,
-    server: { middlewareMode: true, watch: null, ws: false },
+    server: { middlewareMode: true, watch: { ignored: '**/src-tauri/target/**' }, ws: false },
     optimizeDeps: { noDiscovery: true, include: [] },
   });
   try {

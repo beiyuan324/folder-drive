@@ -21,12 +21,17 @@ runs:
         GH_TOKEN: ${{ github.token }}
       run: |
         $dependency = Get-Content -LiteralPath build-deps/gopeed.json -Raw | ConvertFrom-Json
-        if ($dependency.url -ne 'https://github.com/beiyuan324/folder-drive/releases/download/build-deps-v1/gopeed-web.exe') {
+        if ($dependency.url -cnotmatch '^https://github\.com/beiyuan324/folder-drive/releases/download/([A-Za-z0-9_-][A-Za-z0-9_.-]*)/(gopeed-web\.exe)$') {
           throw '构建依赖地址不符合固定来源'
         }
-        $enginePath = Join-Path $env:GITHUB_WORKSPACE 'bin/gopeed/gopeed-web.exe'
+        $tag = $Matches[1]
+        $asset = $Matches[2]
+        if ($dependency.destination -cnotmatch '^bin/(?:[A-Za-z0-9_-]+/)*gopeed-web\.exe$') {
+          throw 'Gopeed 必须下载到工作区 bin 目录下'
+        }
+        $enginePath = Join-Path $env:GITHUB_WORKSPACE $dependency.destination
         New-Item -ItemType Directory -Path (Split-Path -Parent $enginePath) -Force | Out-Null
-        gh release download build-deps-v1 --repo beiyuan324/folder-drive --pattern gopeed-web.exe --output $enginePath --clobber
+        gh release download $tag --repo beiyuan324/folder-drive --pattern $asset --output $enginePath --clobber
         if ($LASTEXITCODE -ne 0) { throw '下载固定 gopeed 引擎失败' }
         $actualHash = (Get-FileHash -LiteralPath $enginePath -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($actualHash -ne $dependency.sha256.ToLowerInvariant()) {
