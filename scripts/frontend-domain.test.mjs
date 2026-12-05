@@ -267,6 +267,34 @@ test('下载分享与清空历史共用任务快照失效规则', async () => {
   }
 });
 
+test('并发历史重下完成后废弃旧轮询，并共用一次新读取', async () => {
+  const mods = await loadCompiledFrontendModules();
+  try {
+    const store = mods.useTasksStore(createPinia());
+    const stale = Promise.withResolvers();
+    let reads = 0;
+    Object.assign(mods.api, {
+      listTasks: async () => {
+        if (++reads === 1) return stale.promise;
+        assert.deepEqual(store.tasks, []);
+        return [{ id: 2, status: 'queued' }];
+      },
+      createTask: async () => ({}),
+      redownloadShare: async () => ({}),
+    });
+    const poll = store.refresh();
+    const url = store.redownload({ source: 'url' });
+    const share = store.redownload({ id: 7, source: 'quark' });
+    await new Promise(setImmediate);
+    stale.resolve([{ id: 1, status: 'running' }]);
+    await Promise.all([poll, url, share]);
+    assert.equal(reads, 2);
+    assert.deepEqual(store.tasks, [{ id: 2, status: 'queued' }]);
+  } finally {
+    await rm(mods.outRoot, { recursive: true, force: true });
+  }
+});
+
 test('分享目录只提交当前导航的文件、面包屑和会话', async () => {
   const mods = await loadCompiledFrontendModules();
   try {
