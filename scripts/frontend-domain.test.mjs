@@ -19,6 +19,7 @@ async function loadCompiledFrontendModules() {
     'src/domain/files.ts',
     'src/domain/shares.ts',
     'src/domain/tasks.ts',
+    'src/composables/useShareDirectory.ts',
     'src/stores/tasks.ts',
   ];
   for (const rel of files) {
@@ -28,6 +29,7 @@ async function loadCompiledFrontendModules() {
       .replace(/from '@\/types'/g, `from '${pathToFileURL(join(outRoot, 'src/types/index.mjs')).href}'`)
       .replace(/from '@\/constants'/g, `from '${pathToFileURL(join(outRoot, 'src/constants/index.mjs')).href}'`)
       .replace(/from '@\/utils\/format'/g, `from '${pathToFileURL(join(outRoot, 'src/utils/format.mjs')).href}'`)
+      .replace("from '@/domain/shares'", "from '../domain/shares.mjs'")
       .replace("from '@/api'", "from '../api/index.mjs'")
       .replace(/from '(pinia|vue)'/g, (_, name) =>
         `from '${import.meta.resolve(name)}'`);
@@ -58,6 +60,7 @@ async function loadCompiledFrontendModules() {
     shares: await import(pathToFileURL(join(outRoot, 'src/domain/shares.mjs')).href),
     tasks: await import(pathToFileURL(join(outRoot, 'src/domain/tasks.mjs')).href),
     useTasksStore: (await import(pathToFileURL(join(outRoot, 'src/stores/tasks.mjs')).href)).useTasksStore,
+    useShareDirectory: (await import(pathToFileURL(join(outRoot, 'src/composables/useShareDirectory.mjs')).href)).useShareDirectory,
   };
 }
 
@@ -259,6 +262,47 @@ test('下载分享与清空历史共用任务快照失效规则', async () => {
     assert.deepEqual(await Promise.all([poll, download, clear]), [undefined, created, { deleted: 1 }]);
     assert.equal(reads, 2);
     assert.deepEqual(tasks.tasks, [created]);
+  } finally {
+    await rm(mods.outRoot, { recursive: true, force: true });
+  }
+});
+
+test('分享目录只提交当前导航的文件、面包屑和会话', async () => {
+  const mods = await loadCompiledFrontendModules();
+  try {
+    const page = mods.useShareDirectory();
+    const share = { shareId: 'one', pdirFid: null, files: [], session: { token: 'root' } };
+    const older = Promise.withResolvers();
+    const newer = Promise.withResolvers();
+    mods.api.listShareFolder = (_, id) => ({ older, newer })[id].promise;
+    page.openShare(share);
+    const first = page.enterFolder({ name: '先点', fid: 'older' });
+    const second = page.enterFolder({ name: '后点', fid: 'newer' });
+    newer.resolve({ files: [{ fid: 'latest' }], session: { token: 'current' } });
+    await second;
+    page.selectedFids.value.add('latest');
+    older.resolve({ files: [{ fid: 'stale' }], session: { token: 'stale' } });
+    await first;
+    assert.deepEqual(page.crumbStack.value.map((crumb) => crumb.pdirFid), [null, 'newer']);
+    assert.deepEqual(page.currentFiles.value, [{ fid: 'latest', parent_id: 'newer' }]);
+    assert.deepEqual([...page.selectedFids.value], ['latest']);
+    assert.deepEqual(share.session, { token: 'current' });
+
+    const pending = Promise.withResolvers();
+    mods.api.listShareFolder = () => pending.promise;
+    const closing = page.goCrumb(0);
+    assert.equal(page.folderLoading.value, true);
+    page.openShare(null);
+    pending.reject(new Error('旧请求失败'));
+    await closing;
+    assert.equal(page.folderLoading.value, false);
+    assert.equal(page.active.value, undefined);
+
+    page.openShare(share);
+    mods.api.listShareFolder = async () => { throw new Error('当前请求失败'); };
+    await assert.rejects(page.enterFolder({ name: '失败', fid: 'fail' }), /当前请求失败/);
+    assert.deepEqual(page.crumbStack.value.map((crumb) => crumb.pdirFid), [null]);
+    assert.equal(page.folderLoading.value, false);
   } finally {
     await rm(mods.outRoot, { recursive: true, force: true });
   }

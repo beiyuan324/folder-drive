@@ -7,9 +7,9 @@ import { PhPlay as ParseIcon, PhDownloadSimple as DownloadIcon,
   PhFolderOpen as FolderOpenIcon } from '@phosphor-icons/vue';
 import { api } from '@/api';
 import { useTasksStore } from '@/stores/tasks';
+import { useShareDirectory } from '@/composables/useShareDirectory';
 import { DRIVE_NAMES as driveNames } from '@/constants';
 import {
-  attachParentId,
   flattenShareFiles,
   isCredentialExpiredError,
   makePendingKey,
@@ -25,15 +25,14 @@ const tasks = useTasksStore();
 const shareText = ref('');
 const parsing = ref(false);
 const parsed = ref<DriveParseResult[]>([]);
-const activeIdx = ref(-1);
-const crumbStack = ref<{ name: string; pdirFid: string | null }[]>([]);
-const currentFiles = ref<DriveFile[]>([]);
-const folderLoading = ref(false);
+const {
+  active, crumbStack, currentFiles, folderLoading, selectedFids,
+  openShare, enterFolder: openChild, goCrumb: openCrumb,
+} = useShareDirectory();
+const activeIdx = computed(() => active.value ? parsed.value.indexOf(active.value) : -1);
 const pendingFids = ref(new Set<string>());
 const batchBusy = ref<'' | 'selected' | 'all'>('');
-const selectedFids = ref(new Set<string>());
-const hasResult = computed(() => parsed.value.length > 0);
-const active = computed(() => parsed.value[activeIdx.value]);
+let parseVersion = 0;
 const currentFileItems = computed(() => currentFiles.value.filter((f) => f.file));
 const isAllSelected = computed(() => currentFileItems.value.length > 0
   && currentFileItems.value.every((f) => selectedFids.value.has(f.fid)));
@@ -68,67 +67,44 @@ function toggleSelectAll(checked: boolean) {
 async function parseAll() {
   const links = shareText.value.split('\n').map((s) => s.trim()).filter(Boolean);
   if (!links.length) return message.warning('请输入分享链接');
+  const request = ++parseVersion;
   parsing.value = true;
   parsed.value = [];
-  activeIdx.value = -1;
-  currentFiles.value = [];
-  crumbStack.value = [];
-  selectedFids.value = new Set();
+  openShare(null);
   try {
     for (const link of links) {
       try {
-        parsed.value.push(await api.parseShare(link));
+        const share = await api.parseShare(link);
+        if (request !== parseVersion) return;
+        parsed.value.push(share);
       } catch (e) {
+        if (request !== parseVersion) return;
         message.error((e as Error).message);
       }
     }
     if (parsed.value.length) {
       message.success(`已解析 ${parsed.value.length}/${links.length} 个分享`);
-      await switchLink(0);
+      switchLink(0);
     }
   } finally {
-    parsing.value = false;
+    if (request === parseVersion) parsing.value = false;
   }
 }
 
-async function switchLink(idx: number) {
-  activeIdx.value = idx;
-  crumbStack.value = [{ name: '分享根目录', pdirFid: parsed.value[idx].pdirFid }];
-  selectedFids.value = new Set();
-  currentFiles.value = attachParentId(parsed.value[idx].files, parsed.value[idx].pdirFid);
+function switchLink(idx: number) {
+  openShare(parsed.value[idx]);
 }
 
-async function loadFolder(share: DriveParseResult, parent: string | null) {
-  folderLoading.value = true;
-  try {
-    const result = await api.listShareFolder(share, parent);
-    if (result.session) share.session = result.session;
-    if (active.value === share) {
-      currentFiles.value = attachParentId(result.files, parent);
-      selectedFids.value = new Set();
-    }
-    return true;
-  } catch (e) {
-    message.error((e as Error).message);
-    return false;
-  } finally {
-    folderLoading.value = false;
-  }
+function showFolderError(e: unknown) {
+  message.error((e as Error).message);
 }
 
 async function enterFolder(file: DriveFile) {
-  const share = active.value;
-  if (share && await loadFolder(share, file.fid) && active.value === share) {
-    crumbStack.value.push({ name: file.name, pdirFid: file.fid });
-  }
+  await openChild(file)?.catch(showFolderError);
 }
 
 async function goCrumb(idx: number) {
-  const share = active.value;
-  const target = crumbStack.value[idx];
-  if (share && await loadFolder(share, target.pdirFid) && active.value === share) {
-    crumbStack.value = crumbStack.value.slice(0, idx + 1);
-  }
+  await openCrumb(idx)?.catch(showFolderError);
 }
 
 function handleDownloadError(e: unknown, share: DriveShare, name = '') {
@@ -160,6 +136,7 @@ async function downloadBatch(kind: 'selected' | 'all') {
   const share = active.value;
   if (!share || batchBusy.value) return;
   batchBusy.value = kind;
+  const crumbs = crumbStack.value;
   let targets: DriveFile[] = [];
   try {
     if (kind === 'all') {
@@ -173,7 +150,7 @@ async function downloadBatch(kind: 'selected' | 'all') {
         });
       });
       if (!confirmed) return;
-      const parent = crumbStack.value.at(-1)?.pdirFid ?? null;
+      const parent = crumbs.at(-1)?.pdirFid ?? null;
       targets = await flattenShareFiles(share, parent, api.listShareFolder);
     } else {
       targets = currentFiles.value.filter((f) => f.file && selectedFids.value.has(f.fid));
@@ -193,7 +170,7 @@ async function downloadBatch(kind: 'selected' | 'all') {
       }
     }
     message.info(`已创建 ${created}/${targets.length} 个下载任务${confirming ? `，${confirming} 个待确认` : ''}`);
-    if (active.value === share) selectedFids.value = new Set();
+    if (crumbStack.value === crumbs) selectedFids.value = new Set();
   } catch (e) {
     message.error((e as Error).message);
   } finally {
@@ -206,12 +183,11 @@ const downloadSelected = () => downloadBatch('selected');
 const downloadAll = () => downloadBatch('all');
 
 function clearAll() {
+  parseVersion++;
+  parsing.value = false;
   shareText.value = '';
   parsed.value = [];
-  activeIdx.value = -1;
-  currentFiles.value = [];
-  crumbStack.value = [];
-  selectedFids.value = new Set();
+  openShare(null);
 }
 </script>
 
@@ -269,7 +245,7 @@ function clearAll() {
       </button>
     </div>
 
-    <div v-if="hasResult" class="panel">
+    <div v-if="active" class="panel">
       <div class="results-header">
         <n-breadcrumb>
           <n-breadcrumb-item v-for="(c, i) in crumbStack" :key="i" @click="goCrumb(i)">
