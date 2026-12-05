@@ -9,6 +9,7 @@ use crate::backend::error::{ApiError, ApiResult};
 use crate::backend::models::TaskDto;
 use crate::backend::util::{norm_path, now_iso, relative_suffix};
 
+const HISTORY_STATUS_FILTER: &str = "status IN ('done','error','cookie_expired','replaced')";
 const TASK_COLUMNS: &str = "id, gopeed_id, source, source_url, status, progress, speed, error, target_dir, metadata, created_at, updated_at, finished_at";
 
 #[derive(Debug, Clone)]
@@ -93,7 +94,7 @@ pub(super) fn list_all(db: &Connection) -> ApiResult<Vec<TaskRow>> {
 pub(super) fn list_history(db: &Connection) -> ApiResult<Vec<TaskRow>> {
     query_rows(
         db,
-        "WHERE status IN ('done','error','cookie_expired','replaced') ORDER BY updated_at DESC LIMIT 300",
+        &format!("WHERE {HISTORY_STATUS_FILTER} ORDER BY updated_at DESC LIMIT 300"),
     )
 }
 
@@ -318,7 +319,7 @@ pub(super) fn delete_by_id(db: &Connection, id: i64) -> ApiResult<()> {
 
 pub(super) fn clear_history(db: &Connection) -> ApiResult<i64> {
     db.execute(
-        "DELETE FROM tasks WHERE status IN ('done','error','cookie_expired','replaced')",
+        &format!("DELETE FROM tasks WHERE {HISTORY_STATUS_FILTER}"),
         [],
     )
     .map(|n| n as i64)
@@ -378,6 +379,43 @@ mod tests {
     use super::*;
     use crate::backend::db::open_db;
     use crate::backend::util::random_u64;
+
+    #[test]
+    fn history_listing_and_clear_share_eligibility_but_only_listing_is_limited() {
+        let db = open_db(Path::new(":memory:")).unwrap();
+        let statuses = [
+            "done",
+            "error",
+            "cookie_expired",
+            "replaced",
+            "queued",
+            "running",
+            "paused",
+            "legacy",
+        ];
+        for (offset, status) in statuses.iter().enumerate() {
+            let count = if offset < 4 { 76 } else { 1 };
+            for index in 0..count {
+                let id = offset * 100 + index;
+                db.execute(
+                    "INSERT INTO tasks (id, status, created_at, updated_at) VALUES (?1, ?2, '', ?3)",
+                    params![id, status, format!("{id:03}")],
+                )
+                .unwrap();
+            }
+        }
+        let history = list_history(&db).unwrap();
+        assert_eq!(history.len(), 300);
+        assert_eq!(history.first().unwrap().id, 375);
+        assert_eq!(history.last().unwrap().id, 4);
+        assert_eq!(clear_history(&db).unwrap(), 304);
+        let remaining: Vec<_> = list_all(&db)
+            .unwrap()
+            .into_iter()
+            .map(|row| row.status)
+            .collect();
+        assert_eq!(remaining, ["legacy", "paused", "running", "queued"]);
+    }
 
     #[test]
     fn crud_counts_and_history_work() {
