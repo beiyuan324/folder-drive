@@ -1,4 +1,7 @@
 import type { CloudPlatform, DownloadConfig, DrivePlatform } from '@/types';
+import BACKEND_DEFAULTS from '../../src-tauri/backend-defaults.json' with { type: 'json' };
+
+export { BACKEND_DEFAULTS };
 
 /** 本地持久化存储键名（保持既有键名兼容已安装用户偏好） */
 export const STORAGE_KEYS = {
@@ -17,16 +20,10 @@ export const DRIVE_NAMES: Record<DrivePlatform, string> = {
   xunlei: '迅雷',
 };
 
+export const DOWNLOAD_CONFIG_LIMITS = BACKEND_DEFAULTS.download;
+
 export const DEFAULT_DOWNLOAD_CONFIG: DownloadConfig = {
-  ucConnections: 300,
-  httpConnections: 0,
-  maxRunning: 3,
+  ucConnections: DOWNLOAD_CONFIG_LIMITS.ucConnections.default,
+  httpConnections: DOWNLOAD_CONFIG_LIMITS.httpConnections.default,
+  maxRunning: DOWNLOAD_CONFIG_LIMITS.maxRunning.default,
 };
-
-export const DOWNLOAD_CONFIG_LIMITS = {
-  ucConnections: { min: 1, max: 1000, step: 50 },
-  httpConnections: { min: 0, max: 1000, step: 20 },
-  maxRunning: { min: 1, max: 10, step: 1 },
-} as const;
-
-export { default as BACKEND_DEFAULTS } from '../../src-tauri/backend-defaults.json' with { type: 'json' };

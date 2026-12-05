@@ -47,7 +47,7 @@ flowchart TD
 | 下载任务 | `backend/tasks` 拥有 `tasks` 表和状态，Gopeed 提供引擎任务状态与传输数据 | `TaskService` 创建、暂停、继续、删除、查询和同步。Gopeed 启停与通信由 `gopeed.rs` 管理 |
 | 前端任务快照 | `src/stores/tasks.ts` | 布局启动轮询，下载页和通知读取快照，分享页和历史页经 store 写入。历史查询有独立的后端筛选、排序及上限 |
 | 分享与会话 | `backend/cloud` 拥有平台协议，`share_downloads` 持有解析、取链、建任务及重下编排 | 保留 UC 专用 HTTP 契约。分享浏览状态归分享页，平台凭据归后端设置 |
-| 持久设置与凭据 | `backend/settings.rs` 拥有表、字段键名、默认值读取与凭据访问，`crypto.rs` 拥有密文处理 | `.secret` 与数据库共同保存。Pinia 提供客户端副本，设置页保留编辑草稿 |
+| 持久设置与凭据 | `backend/settings.rs` 拥有表、字段键名、默认值读取与凭据访问，下载默认值和范围定义在 `src-tauri/backend-defaults.json`，`crypto.rs` 拥有密文处理 | `.secret` 与数据库共同保存。Pinia 提供客户端副本，设置页保留编辑草稿 |
 | 主题与视图偏好 | `src/constants` 定义既有本地存储键，`src/styles/tokens.ts` 提供主题令牌 | 浏览器偏好保留原键名。CSS 变量和 Naive UI 主题从令牌获得颜色 |
 | 更新与写入互斥 | `updater.rs` 持有已验证更新与安装流程，`update_gate` 协调安装、迁移和数据写入 | Tauri 命令与频道承载状态和进度，`src/stores/updater.ts` 持有 UI 副本 |
 | 回环通信配置 | `src-tauri/backend-defaults.json` 持有起始端口与尝试数，运行时由后端绑定实际端口 | Cargo、浏览器扫描和 Vite 读取同一份默认值。桌面从 Tauri 获取当前实例端口 |

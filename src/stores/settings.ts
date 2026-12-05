@@ -21,7 +21,7 @@ export const useSettingsStore = defineStore('settings', () => {
   // 挂载前就同步 <html data-theme>，避免浅色闪屏；后续 applyTheme 更新
   document.documentElement.dataset.theme = isDark.value ? 'dark' : 'light';
 
-  const info = ref<SettingsInfo | null>(null);
+  const info = ref<Omit<SettingsInfo, 'download'> | null>(null);
   const downloadConfig = ref<DownloadConfig>({ ...DEFAULT_DOWNLOAD_CONFIG });
 
   function applyTheme(mode: ThemeMode) {
@@ -37,10 +37,9 @@ export const useSettingsStore = defineStore('settings', () => {
 
   async function load() {
     try {
-      info.value = await api.settings();
-      if (info.value?.download) {
-        downloadConfig.value = { ...DEFAULT_DOWNLOAD_CONFIG, ...info.value.download };
-      }
+      const { download, ...next } = await api.settings();
+      info.value = next;
+      if (download) downloadConfig.value = { ...DEFAULT_DOWNLOAD_CONFIG, ...download };
     } catch {
       /* 后端暂不可达 */
     }
@@ -55,8 +54,8 @@ export const useSettingsStore = defineStore('settings', () => {
 
   /** 切换网盘存储目录（后端迁移文件并持久化），成功后同步本地信息 */
   async function saveStorageDir(dir: string, moveFiles = true) {
-    const next = await api.setStorageDir(dir, moveFiles);
-    if (next) info.value = next;
+    const { download: _download, ...next } = await api.setStorageDir(dir, moveFiles);
+    info.value = next;
     return next;
   }
 

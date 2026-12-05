@@ -11,10 +11,11 @@ use super::crypto::{decrypt_secret, encrypt_secret};
 use super::error::{ApiError, ApiResult};
 use super::models::DownloadConfigDto;
 use super::util::now_iso;
+use super::{HTTP_CONNECTIONS_LIMITS, MAX_RUNNING_LIMITS, UC_CONNECTIONS_LIMITS};
 
-pub const DEFAULT_UC_CONNECTIONS: i64 = 300;
-pub const DEFAULT_HTTP_CONNECTIONS: i64 = 0;
-pub const DEFAULT_MAX_RUNNING: i64 = 3;
+pub const DEFAULT_UC_CONNECTIONS: i64 = UC_CONNECTIONS_LIMITS.0;
+pub const DEFAULT_HTTP_CONNECTIONS: i64 = HTTP_CONNECTIONS_LIMITS.0;
+pub const DEFAULT_MAX_RUNNING: i64 = MAX_RUNNING_LIMITS.0;
 
 const KEY_STORAGE_DIR: &str = "storage_dir";
 const KEY_UC_CONNECTIONS: &str = "uc_connections";
@@ -57,16 +58,6 @@ pub fn set(db: &Connection, key: &str, value: &str) -> ApiResult<()> {
     Ok(())
 }
 
-pub fn set_in_tx(tx: &Transaction<'_>, key: &str, value: &str) -> ApiResult<()> {
-    tx.execute(
-        "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-        params![key, value, now_iso()],
-    )
-    .map_err(ApiError::from_db)?;
-    Ok(())
-}
-
 pub fn delete(db: &Connection, key: &str) -> ApiResult<()> {
     db.execute("DELETE FROM settings WHERE key = ?1", [key])
         .map_err(ApiError::from_db)?;
@@ -78,7 +69,7 @@ pub fn get_storage_dir(db: &Connection) -> ApiResult<String> {
 }
 
 pub fn set_storage_dir_in_tx(tx: &Transaction<'_>, value: &str) -> ApiResult<()> {
-    set_in_tx(tx, KEY_STORAGE_DIR, value)
+    set(tx, KEY_STORAGE_DIR, value)
 }
 
 pub fn get_download_config(db: &Connection) -> ApiResult<DownloadConfigDto> {
@@ -94,19 +85,22 @@ pub fn save_download_config(
     patch: &DownloadConfigPatch,
 ) -> ApiResult<DownloadConfigDto> {
     let values = [
-        (KEY_UC_CONNECTIONS, patch.uc_connections.clone(), 1, 1000),
+        (
+            KEY_UC_CONNECTIONS,
+            &patch.uc_connections,
+            UC_CONNECTIONS_LIMITS,
+        ),
         (
             KEY_HTTP_CONNECTIONS,
-            patch.http_connections.clone(),
-            0,
-            1000,
+            &patch.http_connections,
+            HTTP_CONNECTIONS_LIMITS,
         ),
-        (KEY_MAX_RUNNING, patch.max_running.clone(), 1, 10),
+        (KEY_MAX_RUNNING, &patch.max_running, MAX_RUNNING_LIMITS),
     ];
     let tx = db.unchecked_transaction().map_err(ApiError::from_db)?;
-    for (key, value, min, max) in values {
+    for (key, value, (_, min, max)) in values {
         if let Some(value) = value {
-            set_in_tx(&tx, key, &clamp_number(value, min, max)?.to_string())?;
+            set(&tx, key, &clamp_number(value, min, max)?.to_string())?;
         }
     }
     let result = get_download_config(&tx)?;
@@ -114,11 +108,11 @@ pub fn save_download_config(
     Ok(result)
 }
 
-fn clamp_number(value: Value, min: i64, max: i64) -> ApiResult<i64> {
+fn clamp_number(value: &Value, min: i64, max: i64) -> ApiResult<i64> {
     let n = match value {
         Value::Number(n) => n.as_f64(),
         Value::String(s) => s.parse::<f64>().ok(),
-        Value::Bool(v) => Some(if v { 1.0 } else { 0.0 }),
+        Value::Bool(v) => Some(if *v { 1.0 } else { 0.0 }),
         Value::Null => Some(0.0),
         _ => None,
     }

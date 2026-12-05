@@ -73,6 +73,20 @@ test('浏览器探测与 Vite 相对 API 代理使用同一默认回环端口', 
   }
 });
 
+test('设置表单的下载默认值和输入范围来自后端配置', async () => {
+  const mods = await loadCompiledFrontendModules();
+  try {
+    const { BACKEND_DEFAULTS, DEFAULT_DOWNLOAD_CONFIG, DOWNLOAD_CONFIG_LIMITS } = mods.constants;
+    assert.deepEqual(DEFAULT_DOWNLOAD_CONFIG, { ucConnections: 300, httpConnections: 0, maxRunning: 3 });
+    for (const key of Object.keys(DEFAULT_DOWNLOAD_CONFIG)) {
+      assert.equal(DEFAULT_DOWNLOAD_CONFIG[key], BACKEND_DEFAULTS.download[key].default);
+    }
+    assert.equal(DOWNLOAD_CONFIG_LIMITS, BACKEND_DEFAULTS.download);
+  } finally {
+    await rm(mods.outRoot, { recursive: true, force: true });
+  }
+});
+
 test('format 工具正确格式化大小、速度、日期与路径', async () => {
   const mods = await loadCompiledFrontendModules();
   try {
