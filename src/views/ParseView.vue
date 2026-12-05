@@ -158,17 +158,9 @@ async function downloadBatch(kind: 'selected' | 'all') {
     targets = targets.filter((f) => !pendingFids.value.has(pendingKey(share, f.fid)));
     if (!targets.length) return message.info('没有可创建的下载任务');
     setPending(share, targets, true);
-    let created = 0;
-    let confirming = 0;
-    for (const file of targets) {
-      try {
-        const task = await tasks.downloadShare(share, file);
-        if (task.gopeed_id) created++;
-        else confirming++;
-      } catch (e) {
-        if (handleDownloadError(e, share, file.name)) break;
-      }
-    }
+    const { created, confirming } = await tasks.downloadShares(
+      share, targets, (error, file) => handleDownloadError(error, share, file.name),
+    );
     message.info(`已创建 ${created}/${targets.length} 个下载任务${confirming ? `，${confirming} 个待确认` : ''}`);
     if (crumbStack.value === crumbs) selectedFids.value = new Set();
   } catch (e) {

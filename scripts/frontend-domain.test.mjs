@@ -267,6 +267,39 @@ test('下载分享与清空历史共用任务快照失效规则', async () => {
   }
 });
 
+test('分享批次按顺序提交，凭据错误停止后只刷新一次', async () => {
+  const mods = await loadCompiledFrontendModules();
+  try {
+    const tasks = mods.useTasksStore(createPinia());
+    const files = ['one', 'two', 'expired', 'skipped'].map((fid) => ({ fid }));
+    const snapshots = [{ id: 1, status: 'queued' }, { id: 2, status: 'queued' }];
+    const errors = [];
+    const calls = [];
+    const expired = new Error('凭据失效');
+    Object.assign(mods.api, {
+      downloadShare: async (_, { fid }) => {
+        calls.push(fid);
+        if (fid === 'expired') throw expired;
+        return { gopeed_id: fid === 'one' ? 'g1' : '' };
+      },
+      listTasks: async () => {
+        calls.push('refresh');
+        return snapshots;
+      },
+    });
+
+    assert.deepEqual(await tasks.downloadShares({ platform: 'quark' }, files, (error, file) => {
+      errors.push([error, file.fid]);
+      return true;
+    }), { created: 1, confirming: 1 });
+    assert.deepEqual(calls, ['one', 'two', 'expired', 'refresh']);
+    assert.deepEqual(errors, [[expired, 'expired']]);
+    assert.deepEqual(tasks.tasks, snapshots);
+  } finally {
+    await rm(mods.outRoot, { recursive: true, force: true });
+  }
+});
+
 test('并发历史重下完成后废弃旧轮询，并共用一次新读取', async () => {
   const mods = await loadCompiledFrontendModules();
   try {

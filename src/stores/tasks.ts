@@ -58,11 +58,11 @@ export const useTasksStore = defineStore('tasks', () => {
     return refreshPromise;
   }
 
-  // 已完成的写入使在途轮询失效，等待覆盖该写入的下一次读取。
-  async function writeTask<T>(request: Promise<T>): Promise<T> {
+  // 已完成的写入使在途轮询失效。批量操作结束时统一刷新。
+  async function writeTask<T>(request: Promise<T>, refreshNow = true): Promise<T> {
     const result = await request;
     mutationVersion++;
-    await refresh();
+    if (refreshNow) await refresh();
     return result;
   }
 
@@ -84,6 +84,29 @@ export const useTasksStore = defineStore('tasks', () => {
 
   function downloadShare(share: DriveShare, file: DriveFile, parentFid?: string | null) {
     return writeTask(api.downloadShare(share, file, parentFid));
+  }
+
+  async function downloadShares(
+    share: DriveShare,
+    files: readonly DriveFile[],
+    shouldStop: (error: unknown, file: DriveFile) => boolean,
+  ) {
+    let created = 0;
+    let confirming = 0;
+    try {
+      for (const file of files) {
+        try {
+          const task = await writeTask(api.downloadShare(share, file), false);
+          if (task.gopeed_id) created++;
+          else confirming++;
+        } catch (error) {
+          if (shouldStop(error, file)) break;
+        }
+      }
+      return { created, confirming };
+    } finally {
+      if (created || confirming) await refresh();
+    }
   }
 
   function clearHistory() {
@@ -146,6 +169,6 @@ export const useTasksStore = defineStore('tasks', () => {
 
   return {
     tasks, loading, refresh, create, pause, resume, remove,
-    downloadShare, redownload, clearHistory, startPolling, stopPolling,
+    downloadShare, downloadShares, redownload, clearHistory, startPolling, stopPolling,
   };
 });
