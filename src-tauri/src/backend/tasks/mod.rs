@@ -11,7 +11,7 @@ use std::time::Duration;
 use rusqlite::{Connection, Transaction};
 use serde_json::{json, Value};
 
-use crate::backend::config::{Paths, Storage};
+use crate::backend::config::{task_staging_dir, Paths, Storage, OFFLINE_DIR_NAME};
 use crate::backend::db::lock_db;
 use crate::backend::error::{ApiError, ApiResult};
 use crate::backend::files;
@@ -333,7 +333,7 @@ impl TaskService {
                     &norm_path(&temp_dir),
                     &metadata,
                 )?;
-                let final_dir = offline.join(format!("task-{id}"));
+                let final_dir = task_staging_dir(&offline, id);
                 if final_dir.try_exists().map_err(|e| ApiError::from_io(&e))? {
                     store::delete_by_id(&tx, id)?;
                     continue;
@@ -502,7 +502,9 @@ impl TaskService {
                 "下载任务正在确认，请稍后重试；若长时间未恢复请重启应用",
             ));
         }
-        let staging = self.storage.offline_dir().join(format!("task-{id}"));
+        let storage_root = self.storage.get();
+        let offline_dir = storage_root.join(OFFLINE_DIR_NAME);
+        let staging = task_staging_dir(&offline_dir, id);
         // 强制删除只清理该任务的暂存目录，已登记文件由文件管理器删除。
         // 旧版本完成任务的 target_dir 可能是存储根，绝不能交给引擎或递归删除。
         if force
@@ -518,13 +520,11 @@ impl TaskService {
             }
         }
         if force && staging.exists() {
-            let offline = std::fs::canonicalize(self.storage.offline_dir())
-                .map_err(|e| ApiError::from_io(&e))?;
-            let storage =
-                std::fs::canonicalize(self.storage.get()).map_err(|e| ApiError::from_io(&e))?;
+            let offline = std::fs::canonicalize(offline_dir).map_err(|e| ApiError::from_io(&e))?;
+            let storage = std::fs::canonicalize(storage_root).map_err(|e| ApiError::from_io(&e))?;
             let target = std::fs::canonicalize(&staging).map_err(|e| ApiError::from_io(&e))?;
             if offline.parent() != Some(storage.as_path())
-                || offline.file_name() != Some(std::ffi::OsStr::new("offline"))
+                || offline.file_name() != Some(std::ffi::OsStr::new(OFFLINE_DIR_NAME))
                 || target.parent() != Some(offline.as_path())
                 || target.file_name() != staging.file_name()
             {

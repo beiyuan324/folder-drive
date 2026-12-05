@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use crate::backend::config::OFFLINE_DIR_NAME;
 use crate::backend::db::lock_db;
 use crate::backend::error::{ApiError, ApiResult};
 use crate::backend::models::{FileDto, ParentRef, TreeNode};
@@ -178,7 +179,7 @@ pub fn list_dir(
         return Ok(Vec::new());
     }
 
-    let offline = norm_path(&storage.join("offline"));
+    let offline = norm_path(&storage.join(OFFLINE_DIR_NAME));
     let entries = scan_dir(&dir_path)
         .map_err(io_error)?
         .into_iter()

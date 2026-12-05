@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 
+use crate::backend::config::{task_staging_dir, OFFLINE_DIR_NAME};
 use crate::backend::error::{ApiError, ApiResult};
 use crate::backend::util::{
     assert_inside, canonical_path, mime_of, move_path, norm_path, now_iso, random_u64,
@@ -153,7 +154,7 @@ fn recover_registration(storage: &Path, target: &Path, journal: &Path) -> ApiRes
             || entry.destination.components().next().is_some_and(|part| {
                 part.as_os_str()
                     .to_string_lossy()
-                    .eq_ignore_ascii_case("offline")
+                    .eq_ignore_ascii_case(OFFLINE_DIR_NAME)
             })
         {
             return Err(ApiError::internal("下载登记恢复记录包含非法路径"));
@@ -213,13 +214,14 @@ pub fn register_completed_download(
     finalize: impl FnOnce(&Transaction<'_>) -> ApiResult<()>,
 ) -> ApiResult<()> {
     let target = PathBuf::from(target_dir);
-    let expected = storage.join("offline").join(format!("task-{task_id}"));
+    let offline = storage.join(OFFLINE_DIR_NAME);
+    let expected = task_staging_dir(&offline, task_id);
     if !norm_path(&target).eq_ignore_ascii_case(&norm_path(&expected)) {
         return Err(ApiError::bad_request("任务暂存路径不匹配，拒绝登记文件"));
     }
     assert_inside(storage, &target)?;
     let actual_storage = canonical_path(storage).map_err(io_error)?;
-    let actual_offline = canonical_path(&storage.join("offline")).map_err(io_error)?;
+    let actual_offline = canonical_path(&offline).map_err(io_error)?;
     let actual_target = canonical_path(&target).map_err(io_error)?;
     if actual_offline.parent() != Some(actual_storage.as_path())
         || actual_target.parent() != Some(actual_offline.as_path())
@@ -227,9 +229,7 @@ pub fn register_completed_download(
     {
         return Err(ApiError::bad_request("非法任务暂存路径"));
     }
-    let journal = storage
-        .join("offline")
-        .join(format!(".task-{task_id}.registration"));
+    let journal = offline.join(format!(".task-{task_id}.registration"));
     recover_registration(storage, &target, &journal)?;
     let (files, _) = walk_files(&target).map_err(io_error)?;
     let mut journal_written = false;

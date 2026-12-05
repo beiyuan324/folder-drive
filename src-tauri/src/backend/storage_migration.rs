@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use rusqlite::Connection;
 
-use crate::backend::config::Storage;
+use crate::backend::config::{Storage, OFFLINE_DIR_NAME};
 use crate::backend::db::lock_db;
 use crate::backend::error::{ApiError, ApiResult};
 use crate::backend::util::{
@@ -116,7 +116,8 @@ fn switch_without_moving(
     target: &Path,
     setting: &str,
 ) -> ApiResult<(i64, usize)> {
-    std::fs::create_dir_all(target.join("offline")).map_err(|err| ApiError::from_io(&err))?;
+    std::fs::create_dir_all(target.join(OFFLINE_DIR_NAME))
+        .map_err(|err| ApiError::from_io(&err))?;
     let mut conn = lock_db(db)?;
     let tx = conn.transaction().map_err(ApiError::from_db)?;
     files::clear_index_in_tx(&tx)?;

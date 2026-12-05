@@ -8,6 +8,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
+pub(super) const OFFLINE_DIR_NAME: &str = "offline";
+
+pub(super) fn task_staging_dir(offline_dir: &Path, task_id: i64) -> PathBuf {
+    offline_dir.join(format!("task-{task_id}"))
+}
+
 #[derive(Debug, Clone)]
 pub struct Paths {
     pub data_dir: PathBuf,
@@ -93,6 +99,6 @@ impl Storage {
 
     /// 离线下载暂存目录（storage/offline）
     pub fn offline_dir(&self) -> PathBuf {
-        self.get().join("offline")
+        self.get().join(OFFLINE_DIR_NAME)
     }
 }
