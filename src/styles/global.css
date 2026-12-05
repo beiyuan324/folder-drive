@@ -33,17 +33,9 @@
   --radius-card: 10px;
   --grid-item-border: rgba(0, 0, 0, 0.05);
   --radius-panel: 8px;
-  --accent: #047857;
-  --accent-hover: #065f46;
-  --surface: #ffffff;
-  --sidebar: #fafafa;
+  @theme-tokens light;
   --line: #eaeaec;
-  --hover: rgba(0, 0, 0, 0.035);
   --selection: #ecfdf5;
-  --success: #248a3d;
-  --warning: #b77900;
-  --danger: #d93036;
-  --info: #007aff;
   --window-close-hover: #c42b1c;
   --zinc-50: #fafafa;
   --zinc-100: #f4f4f5;
@@ -60,18 +52,10 @@
 /* 深色主题：语义化变量翻转（底色变深、文字变浅，保持对比度） */
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --accent: #34d399;
-  --accent-hover: #6ee7b7;
-  --surface: #18181b;
-  --sidebar: #202023;
+  @theme-tokens dark;
   --line: #2d2d31;
-  --hover: rgba(255, 255, 255, 0.045);
   --selection: #14392d;
   --grid-item-border: rgba(255, 255, 255, 0.06);
-  --success: #59cf72;
-  --warning: #f5be4f;
-  --danger: #ff6961;
-  --info: #409cff;
   --zinc-50: #18181b;
   --zinc-100: #222226;
   --zinc-200: #333338;

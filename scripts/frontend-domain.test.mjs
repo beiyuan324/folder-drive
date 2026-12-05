@@ -6,7 +6,7 @@ import test from 'node:test';
 import { createPinia } from 'pinia';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
-import { resolveConfig } from 'vite';
+import { createServer, resolveConfig } from 'vite';
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -84,6 +84,23 @@ test('设置表单的下载默认值和输入范围来自后端配置', async ()
     assert.equal(DOWNLOAD_CONFIG_LIMITS, BACKEND_DEFAULTS.download);
   } finally {
     await rm(mods.outRoot, { recursive: true, force: true });
+  }
+});
+
+test('全局样式在 Vite 开发模式编译为明暗主题变量', async () => {
+  const vite = await createServer({
+    root: repoRoot,
+    server: { middlewareMode: true, watch: null, ws: false },
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  try {
+    const result = await vite.transformRequest('/src/styles/global.css?direct');
+    assert.ok(result);
+    assert.doesNotMatch(result.code, /@theme-tokens/);
+    assert.match(result.code, /:root\s*\{[^}]*--accent:\s*#047857/i);
+    assert.match(result.code, /:root\[data-theme='dark'\]\s*\{[^}]*--accent:\s*#34d399/i);
+  } finally {
+    await vite.close();
   }
 });
 
