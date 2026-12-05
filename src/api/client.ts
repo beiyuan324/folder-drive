@@ -68,46 +68,41 @@ export function getBase(): Promise<string> {
   return basePromise;
 }
 
-export function resetBase(): void {
-  basePromise = null;
-}
-
-export async function requestJson<T>(method: string, path: string, body?: unknown): Promise<T> {
-  let lastErr: unknown;
+async function request<T>(path: string, options: RequestInit, fallbackError?: string): Promise<T> {
   // 写请求可能已在服务端成功，响应中断时不能自动重复执行。
-  const attempts = method === 'GET' || method === 'HEAD' ? 3 : 1;
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
+  const attempts = options.method === 'GET' || options.method === 'HEAD' ? 3 : 1;
+  for (let attempt = 1; ; attempt += 1) {
+    const pendingBase = getBase();
     try {
-      const base = await getBase();
-      const res = await fetch(base + path, {
-        method,
-        headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-        body: body !== undefined ? JSON.stringify(body) : undefined,
-      });
+      const base = await pendingBase;
+      const res = await fetch(base + path, options);
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        const msg = data?.error || `请求失败 (${res.status})`;
+        const msg = data?.error || fallbackError || `请求失败 (${res.status})`;
         throw new ApiRequestError(msg, data?.kind);
       }
       return data as T;
     } catch (e) {
       if (!isNetworkError(e)) throw e;
-      lastErr = e;
-      resetBase();
-      if (attempt + 1 < attempts) await sleep(800 * (attempt + 1));
+      if (basePromise === pendingBase) basePromise = null;
+      if (attempt >= attempts) throw e;
+      await sleep(800 * attempt);
     }
   }
-  throw lastErr;
 }
 
-export async function uploadFormData<T>(
+export async function requestJson<T>(method: string, path: string, body?: unknown): Promise<T> {
+  return request(path, {
+    method,
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+}
+
+export function uploadFormData<T>(
   path: string,
   form: FormData,
   fallbackError: string,
 ): Promise<T> {
-  const base = await getBase();
-  const res = await fetch(base + path, { method: 'POST', body: form });
-  const data = await res.json().catch(() => null);
-  if (!res.ok) throw new ApiRequestError(data?.error || fallbackError, data?.kind);
-  return data as T;
+  return request(path, { method: 'POST', body: form }, fallbackError);
 }

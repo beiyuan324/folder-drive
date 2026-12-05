@@ -1,4 +1,4 @@
-import { getBase, requestJson, resetBase, uploadFormData } from './client';
+import { getBase, requestJson, uploadFormData } from './client';
 import type {
   CloudPlatform,
   DownloadConfig,
@@ -16,7 +16,7 @@ import type {
   UcParseResult,
 } from '@/types';
 
-export { ApiRequestError, getBase, resetBase } from './client';
+export { getBase } from './client';
 
 export const api = {
   // 文件
