@@ -1,0 +1,243 @@
+﻿/* Geist 自托管西文字体（font-display: swap），中文走系统栈 */
+@font-face {
+  font-family: 'Geist';
+  src: url('@/assets/fonts/Geist-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Geist';
+  src: url('@/assets/fonts/Geist-Medium.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Geist';
+  src: url('@/assets/fonts/Geist-SemiBold.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Geist';
+  src: url('@/assets/fonts/Geist-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --radius-control: 8px;
+  --radius-card: 10px;
+  --grid-item-border: rgba(0, 0, 0, 0.05);
+  --radius-panel: 8px;
+  --accent: #047857;
+  --accent-hover: #065f46;
+  --surface: #ffffff;
+  --sidebar: #fafafa;
+  --line: #eaeaec;
+  --hover: rgba(0, 0, 0, 0.035);
+  --selection: #ecfdf5;
+  --success: #248a3d;
+  --warning: #b77900;
+  --danger: #d93036;
+  --info: #007aff;
+  --window-close-hover: #c42b1c;
+  --zinc-50: #fafafa;
+  --zinc-100: #f4f4f5;
+  --zinc-200: #e4e4e7;
+  --zinc-300: #d4d4d8;
+  --zinc-400: #929298;
+  --zinc-500: #76767b;
+  --zinc-600: #52525b;
+  --zinc-700: #3f3f46;
+  --zinc-800: #27272a;
+  --zinc-900: #1d1d1f;
+}
+
+/* 深色主题：语义化变量翻转（底色变深、文字变浅，保持对比度） */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --accent: #34d399;
+  --accent-hover: #6ee7b7;
+  --surface: #18181b;
+  --sidebar: #202023;
+  --line: #2d2d31;
+  --hover: rgba(255, 255, 255, 0.045);
+  --selection: #14392d;
+  --grid-item-border: rgba(255, 255, 255, 0.06);
+  --success: #59cf72;
+  --warning: #f5be4f;
+  --danger: #ff6961;
+  --info: #409cff;
+  --zinc-50: #18181b;
+  --zinc-100: #222226;
+  --zinc-200: #333338;
+  --zinc-300: #4a4a52;
+  --zinc-400: #929298;
+  --zinc-500: #9ca3af;
+  --zinc-600: #d4d4d8;
+  --zinc-700: #e4e4e7;
+  --zinc-800: #e4e4e7;
+  --zinc-900: #f4f4f5;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Geist', 'PingFang SC', 'Microsoft YaHei',
+    sans-serif;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  color: var(--zinc-900);
+  background: var(--surface);
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  letter-spacing: 0;
+}
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+button:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 3px;
+}
+::selection {
+  background: var(--selection);
+}
+
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  margin-bottom: 24px;
+}
+.page-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0;
+}
+.downloads-page,
+.history-view,
+.parse-view {
+  max-width: 1200px;
+  margin: 0 auto;
+}
+.settings-page {
+  max-width: 960px;
+  margin: 0 auto;
+}
+.empty-box {
+  padding: 64px 16px;
+}
+.loading-box {
+  display: flex;
+  justify-content: center;
+  padding: 32px 0;
+}
+.n-modal.n-card {
+  max-width: calc(100vw - 32px) !important;
+}
+.n-table {
+  table-layout: fixed;
+}
+.n-table td,
+.n-table th {
+  overflow-wrap: anywhere;
+}
+.n-table.data-table {
+  background: transparent;
+}
+.n-table.data-table th {
+  background: transparent;
+  border-bottom: 1px solid var(--line);
+  color: var(--zinc-500);
+  font-weight: 550;
+  padding: 10px 12px;
+}
+.n-table.data-table tr {
+  transition: background 0.15s ease;
+}
+.n-table.data-table tr:not(.row-checked):hover td {
+  background: var(--hover);
+}
+
+@media (max-width: 680px) {
+  .page-title {
+    font-size: 20px;
+  }
+  .page-head {
+    margin-bottom: 20px;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+}
+
+/* 细滚动条，融入中性色 */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--zinc-200);
+  border-radius: 6px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--zinc-500);
+  background-clip: content-box;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 动效尊重系统设置 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* 页面通用过渡 */
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.15s ease;
+}
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+/* 常用工具类 */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
