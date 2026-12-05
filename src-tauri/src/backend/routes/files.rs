@@ -281,6 +281,7 @@ pub async fn delete_file(
     AxumPath(id): AxumPath<i64>,
 ) -> ApiResult<Json<Value>> {
     let storage = state.storage.get();
+    let _guard = state.storage.registration_lock.lock().await;
     files::remove(&state.db, &storage, id).await?;
     Ok(Json(json!({ "ok": true })))
 }

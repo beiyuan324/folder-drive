@@ -843,7 +843,8 @@ async fn multipart_registration_failure_restores_all_staged_files() {
         9,
         &norm_path(&staging),
         "download",
-        |_| Ok(()),
+        None,
+        |_, _| Ok(()),
     );
     let one = std::fs::read(staging.join("one.txt"));
     let two = std::fs::read(staging.join("two.txt"));
@@ -963,7 +964,8 @@ async fn completed_registration_recovers_after_interrupted_commit() {
             9,
             &norm_path(&staging),
             "bundle",
-            |_| {
+            None,
+            |_, _| {
                 std::process::exit(73);
             },
         );
@@ -992,9 +994,15 @@ async fn completed_registration_recovers_after_interrupted_commit() {
             .unwrap();
         assert_eq!(status.code(), Some(73));
         let mut db = folder_drive_lib::backend::db::open_db(&root.join("test.db")).unwrap();
-        register_completed_download(&mut db, &storage, 9, &norm_path(&staging), "bundle", |_| {
-            Ok(())
-        })
+        register_completed_download(
+            &mut db,
+            &storage,
+            9,
+            &norm_path(&staging),
+            "bundle",
+            None,
+            |_, _| Ok(()),
+        )
         .unwrap();
         assert_eq!(search(&db, "one.txt", 10).unwrap().len(), 1);
         let one = if single {
@@ -1036,11 +1044,16 @@ async fn interrupted_registration_rejects_an_external_recovery_path() {
     )
     .unwrap();
     let mut db = folder_drive_lib::backend::db::open_db(&root.join("test.db")).unwrap();
-    let error =
-        register_completed_download(&mut db, &storage, 9, &norm_path(&staging), "bundle", |_| {
-            Ok(())
-        })
-        .unwrap_err();
+    let error = register_completed_download(
+        &mut db,
+        &storage,
+        9,
+        &norm_path(&staging),
+        "bundle",
+        None,
+        |_, _| Ok(()),
+    )
+    .unwrap_err();
     assert!(error.message.contains("非法路径"));
     assert_eq!(std::fs::read(root.join("outside.txt")).unwrap(), b"outside");
     assert_eq!(

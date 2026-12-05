@@ -59,6 +59,7 @@ export const api = {
     torrentId?: number;
     torrentName?: string;
     connections?: number;
+    destinationId?: number;
   }) => requestJson<TaskItem>('POST', '/api/tasks', payload),
   listTasks: () => requestJson<TaskItem[]>('GET', '/api/tasks'),
   pauseTask: (id: number) => requestJson<TaskItem>('POST', `/api/tasks/${id}/pause`),
@@ -98,6 +99,7 @@ export const api = {
     share: DriveShare,
     file: DriveFile,
     parentFid: string | null | undefined = file.parent_id,
+    destinationId?: number,
   ): Promise<TaskItem> =>
     share.platform === 'uc'
       ? requestJson('POST', '/api/uc/download', {
@@ -111,6 +113,7 @@ export const api = {
           filename: file.name,
           size: file.size,
           parentFid,
+          destinationId,
         })
       : requestJson('POST', '/api/cloud/download', {
           platform: share.platform,
@@ -118,6 +121,7 @@ export const api = {
           shareLink: share.shareLink,
           session: share.session,
           file,
+          destinationId,
         }),
   redownloadShare: (id: number) => requestJson<TaskItem>('POST', `/api/cloud/redownload/${id}`),
   driveCredentialStatus: (platform: CloudPlatform) =>

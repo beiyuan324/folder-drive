@@ -791,6 +791,7 @@ mod tests {
                     uc: None,
                     cloud: None,
                     connections: None,
+                    destination_id: None,
                 })
                 .await
         });
@@ -871,6 +872,7 @@ mod tests {
                 uc: None,
                 cloud: None,
                 connections: None,
+                destination_id: None,
             })
             .await;
         let task = service.list().unwrap().remove(0);

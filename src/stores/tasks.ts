@@ -82,21 +82,27 @@ export const useTasksStore = defineStore('tasks', () => {
     return writeTask(api.deleteTask(id, force));
   }
 
-  function downloadShare(share: DriveShare, file: DriveFile, parentFid?: string | null) {
-    return writeTask(api.downloadShare(share, file, parentFid));
+  function downloadShare(
+    share: DriveShare,
+    file: DriveFile,
+    parentFid?: string | null,
+    destinationId?: number,
+  ) {
+    return writeTask(api.downloadShare(share, file, parentFid, destinationId));
   }
 
   async function downloadShares(
     share: DriveShare,
     files: readonly DriveFile[],
     shouldStop: (error: unknown, file: DriveFile) => boolean,
+    destinationId?: number,
   ) {
     let created = 0;
     let confirming = 0;
     try {
       for (const file of files) {
         try {
-          const task = await writeTask(api.downloadShare(share, file), false);
+          const task = await writeTask(api.downloadShare(share, file, file.parent_id, destinationId), false);
           if (task.gopeed_id) created++;
           else confirming++;
         } catch (error) {
@@ -114,6 +120,7 @@ export const useTasksStore = defineStore('tasks', () => {
   }
 
   async function redownload(t: TaskItem): Promise<string> {
+    const destinationId = t.metadata?.destinationId;
     if (t.source === 'quark' || t.source === 'baidu' || t.source === 'xunlei') {
       const task = await writeTask(api.redownloadShare(t.id));
       return task.gopeed_id ? '已重新解析官方直链并创建任务' : '重新下载任务正在确认';
@@ -137,10 +144,12 @@ export const useTasksStore = defineStore('tasks', () => {
         else pending.push(...result.files.filter((x) => !x.file).map((x) => x.fid));
       }
       if (!f) throw new Error('分享中已找不到该文件');
-      const task = await downloadShare(r, f, parentFid);
+      const task = await downloadShare(r, f, parentFid, destinationId);
       return task.gopeed_id ? '已创建重新下载任务' : '重新下载任务正在确认';
     }
-    const task = await create({ source: t.source, url: t.source_url });
+    const payload: Parameters<typeof create>[0] = { source: t.source, url: t.source_url };
+    if (destinationId !== undefined) payload.destinationId = destinationId;
+    const task = await create(payload);
     return task.gopeed_id ? '已创建重新下载任务' : '重新下载任务正在确认';
   }
 

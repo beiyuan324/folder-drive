@@ -82,15 +82,28 @@ function requestNotifyPermission() {
 const showNew = ref(false);
 const creating = ref(false);
 
-async function createTask(payload: { source: TaskSource; url: string; file: File | null }) {
+async function createTask(payload: {
+  source: TaskSource;
+  url: string;
+  file: File | null;
+  destinationId?: number;
+}) {
   creating.value = true;
   try {
     let task: TaskItem;
     if (payload.source === 'torrent' && payload.file) {
       const tmp = await api.uploadTmp(payload.file);
-      task = await tasks.create({ source: 'torrent', torrentName: tmp.name });
+      task = await tasks.create({
+        source: 'torrent',
+        torrentName: tmp.name,
+        destinationId: payload.destinationId,
+      });
     } else {
-      task = await tasks.create({ source: payload.source, url: payload.url });
+      task = await tasks.create({
+        source: payload.source,
+        url: payload.url,
+        destinationId: payload.destinationId,
+      });
     }
     if (task.gopeed_id) message.success('任务已创建');
     else message.warning('下载任务正在确认，请查看下载列表');

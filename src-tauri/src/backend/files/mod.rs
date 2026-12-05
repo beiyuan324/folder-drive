@@ -15,8 +15,8 @@ use crate::backend::db::lock_db;
 use crate::backend::error::{ApiError, ApiResult};
 use crate::backend::models::{FileDto, ParentRef, TreeNode};
 use crate::backend::util::{
-    assert_inside, basename_of, is_valid_filename, mime_of, move_path, norm_path, now_iso,
-    relative_suffix, scan_dir, unique_path,
+    assert_inside, basename_of, canonical_path, is_valid_filename, mime_of, move_path, norm_path,
+    now_iso, relative_suffix, scan_dir, unique_path,
 };
 use crate::backend::winutil::move_to_recycle_bin;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -88,11 +88,14 @@ pub(super) fn rebase_paths_in_tx(tx: &Transaction<'_>, old_root: &str, to: &Path
 }
 
 pub fn get_row(db: &Connection, id: i64) -> Option<FileRow> {
+    find_row(db, id).ok().flatten()
+}
+
+fn find_row(db: &Connection, id: i64) -> ApiResult<Option<FileRow>> {
     let sql = format!("SELECT {FILE_COLUMNS} FROM files WHERE id = ?1");
     db.query_row(&sql, [id], row_from_sql)
         .optional()
-        .ok()
-        .flatten()
+        .map_err(ApiError::from_db)
 }
 
 fn row_from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<FileRow> {
@@ -141,12 +144,10 @@ pub fn resolve_dir_path(db: &Connection, storage: &Path, parent: &ParentRef) -> 
     let path = match parent {
         ParentRef::Root => storage.to_path_buf(),
         ParentRef::Id(id) => {
-            let row = get_row(db, *id);
-            if row.as_ref().map(|r| r.is_dir).unwrap_or(false) {
-                PathBuf::from(row.unwrap().path)
-            } else {
-                return Err(ApiError::not_found("目录不存在"));
-            }
+            let row = find_row(db, *id)?
+                .filter(|row| row.is_dir)
+                .ok_or_else(|| ApiError::not_found("目录不存在"))?;
+            PathBuf::from(row.path)
         }
         ParentRef::Invalid => return Err(ApiError::not_found("目录不存在")),
     };
@@ -161,6 +162,30 @@ pub fn resolve_dir_path(db: &Connection, storage: &Path, parent: &ParentRef) -> 
         }
     }
     Ok(path)
+}
+
+pub(super) fn resolve_download_dir(
+    db: &Connection,
+    storage: &Path,
+    destination_id: Option<i64>,
+) -> ApiResult<PathBuf> {
+    let parent = destination_id.map_or(ParentRef::Root, ParentRef::Id);
+    let directory = resolve_dir_path(db, storage, &parent)?;
+    if destination_id.is_some() {
+        let actual_storage = canonical_path(storage).map_err(io_error)?;
+        let actual_directory = canonical_path(&directory).map_err(io_error)?;
+        if relative_suffix(&norm_path(&storage.join(OFFLINE_DIR_NAME)), &norm_path(&directory))
+            .is_some()
+            || relative_suffix(
+                &norm_path(&actual_storage.join(OFFLINE_DIR_NAME)),
+                &norm_path(&actual_directory),
+            )
+            .is_some()
+        {
+            return Err(ApiError::bad_request("不能下载到任务暂存目录"));
+        }
+    }
+    Ok(directory)
 }
 
 /// 列目录：扫描磁盘并同步缓存。
@@ -244,7 +269,12 @@ pub fn list_dir(
         .prepare("DELETE FROM files WHERE id = ?1")
         .map_err(ApiError::from_db)?;
     for row in existing {
-        if !entry_paths.contains(&row.path) {
+        // 扫描期间可能有下载完成登记，只有已消失或应隐藏的条目需要清理。
+        if !entry_paths.contains(&row.path)
+            && (row.name.starts_with('.')
+                || row.path == offline
+                || !Path::new(&row.path).try_exists().map_err(io_error)?)
+        {
             delete.execute([row.id]).map_err(ApiError::from_db)?;
         }
     }
@@ -641,7 +671,8 @@ mod tests {
             99,
             &norm_path(&staging),
             "hello",
-            |_| Ok(()),
+            None,
+            |_, _| Ok(()),
         )
         .unwrap();
         assert!(storage.join("hello.txt").exists());
@@ -661,7 +692,8 @@ mod tests {
             9,
             &norm_path(&storage),
             "task",
-            |_| Ok(())
+            None,
+            |_, _| Ok(())
         )
         .is_err());
         assert_eq!(std::fs::read(&existing).unwrap(), b"keep");
@@ -691,7 +723,8 @@ mod tests {
             3,
             &norm_path(&staging),
             "task",
-            |_| Ok(())
+            None,
+            |_, _| Ok(())
         )
         .is_err());
         assert_eq!(std::fs::read(source.join("data.txt")).unwrap(), b"keep");

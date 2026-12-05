@@ -13,6 +13,7 @@ import { api } from '@/api';
 import { useClipboard } from '@/composables/useClipboard';
 import { useTasksStore } from '@/stores/tasks';
 import {
+  DESTINATION_MISSING_NOTICE,
   TASK_STATUS_META,
   getTaskShareLink,
   getTaskSourceLabel,
@@ -150,6 +151,7 @@ function clearAll() {
                 {{ statusMeta[t.status]?.label || t.status }}
               </n-tag>
               <div v-if="t.error" class="err muted" :title="t.error">{{ t.error }}</div>
+              <div v-else-if="t.metadata?.destinationMissing" class="muted">{{ DESTINATION_MISSING_NOTICE }}</div>
             </td>
             <td class="muted tabular-nums" style="text-align: right">
               {{ fmtTime(t.finished_at || t.updated_at) }}

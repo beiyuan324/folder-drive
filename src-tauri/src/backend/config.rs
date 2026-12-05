@@ -82,19 +82,26 @@ pub fn default_storage_dir(data_dir: &Path, override_dir: Option<&Path>) -> Path
 
 /// 存储根目录的运行时共享句柄。
 #[derive(Clone)]
-pub struct Storage(pub Arc<RwLock<PathBuf>>);
+pub struct Storage {
+    root: Arc<RwLock<PathBuf>>,
+    // 删除目录跨越异步回收站操作，与下载文件登记互斥。
+    pub(super) registration_lock: Arc<tokio::sync::Mutex<()>>,
+}
 
 impl Storage {
     pub fn new(dir: PathBuf) -> Self {
-        Storage(Arc::new(RwLock::new(dir)))
+        Self {
+            root: Arc::new(RwLock::new(dir)),
+            registration_lock: Arc::new(tokio::sync::Mutex::new(())),
+        }
     }
 
     pub fn get(&self) -> PathBuf {
-        self.0.read().unwrap().clone()
+        self.root.read().unwrap().clone()
     }
 
     pub fn set(&self, dir: PathBuf) {
-        *self.0.write().unwrap() = dir;
+        *self.root.write().unwrap() = dir;
     }
 
     /// 离线下载暂存目录（storage/offline）

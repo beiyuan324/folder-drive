@@ -228,14 +228,16 @@ pub(super) fn mark_cookie_expired(db: &Connection, id: i64, message: &str) -> Ap
     Ok(())
 }
 
-pub(super) fn update_metadata(db: &Connection, id: i64, metadata: &Value) {
-    let _ = db.execute(
+pub(super) fn update_metadata(db: &Connection, id: i64, metadata: &Value) -> ApiResult<()> {
+    db.execute(
         "UPDATE tasks SET metadata = ?1 WHERE id = ?2",
         params![
             serde_json::to_string(metadata).unwrap_or_else(|_| "{}".to_string()),
             id
         ],
-    );
+    )
+    .map_err(ApiError::from_db)?;
+    Ok(())
 }
 
 pub(super) fn update_sync_state(

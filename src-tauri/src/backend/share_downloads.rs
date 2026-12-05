@@ -8,7 +8,7 @@ use url::Url;
 use super::cloud::{self, cookies, uc, DriveFile};
 use super::db::lock_db;
 use super::error::{ApiError, ApiResult};
-use super::models::TaskDto;
+use super::models::{ParentRef, TaskDto};
 use super::settings;
 use super::tasks::CreateTaskParams;
 use super::util::{json_field_string, json_i64, json_text, sanitize_filename};
@@ -72,6 +72,8 @@ pub(super) async fn create_cloud_download(state: &AppState, body: &Value) -> Api
     if filename.is_empty() || filename == "." || filename == ".." {
         return Err(ApiError::bad_request("文件名无效"));
     }
+    let destination_id = ParentRef::parse_json(body.get("destinationId")).as_option()?;
+    state.tasks.validate_destination(destination_id)?;
     let credential = load_cloud_credential(state, &platform)?;
     let resolved = cloud::resolve(
         &state.client,
@@ -103,6 +105,7 @@ pub(super) async fn create_cloud_download(state: &AppState, body: &Value) -> Api
                 "passcode": json_text(&body["session"], "passcode")
             })),
             connections: None,
+            destination_id,
         })
         .await
 }
@@ -146,6 +149,7 @@ pub(super) async fn redownload_cloud_task(state: &AppState, id: i64) -> ApiResul
     }
     .ok_or_else(|| ApiError::not_found("分享中已找不到该文件"))?;
     parsed["file"] = file;
+    parsed["destinationId"] = task.metadata["destinationId"].clone();
     create_cloud_download(state, &parsed).await
 }
 
@@ -220,6 +224,8 @@ pub(super) async fn list_uc_folder(state: &AppState, body: &Value) -> ApiResult<
 }
 
 pub(super) async fn create_uc_download(state: &AppState, body: &Value) -> ApiResult<TaskDto> {
+    let destination_id = ParentRef::parse_json(body.get("destinationId")).as_option()?;
+    state.tasks.validate_destination(destination_id)?;
     let object = body.as_object();
     let share_id = object
         .and_then(|o| o.get("shareId"))
@@ -306,6 +312,7 @@ pub(super) async fn create_uc_download(state: &AppState, body: &Value) -> ApiRes
             uc: Some(uc_meta),
             cloud: None,
             connections: json_i64(object.and_then(|o| o.get("connections"))),
+            destination_id,
         })
         .await
 }

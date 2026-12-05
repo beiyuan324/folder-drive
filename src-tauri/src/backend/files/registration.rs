@@ -13,22 +13,23 @@ use crate::backend::util::{
     relative_suffix, replace_windows_reserved_chars, unique_path, walk_files,
 };
 
-use super::io_error;
+use super::{io_error, resolve_download_dir};
 
 fn upsert_file_row_with_metadata(
     db: &Connection,
-    storage: &Path,
+    base: &Path,
     initial_parent_id: Option<i64>,
     abs_path: &Path,
     stat: &std::fs::Metadata,
+    new_dirs: &mut Vec<PathBuf>,
 ) -> ApiResult<()> {
     let db_path = norm_path(abs_path);
     let mut parent_id = initial_parent_id;
-    let storage_norm = norm_path(storage);
+    let base_norm = norm_path(base);
     let parent_dir = abs_path.parent().unwrap_or_else(|| Path::new("."));
-    if let Some(relative) = relative_suffix(&storage_norm, &norm_path(parent_dir)) {
+    if let Some(relative) = relative_suffix(&base_norm, &norm_path(parent_dir)) {
         if !relative.is_empty() {
-            let mut current = storage.to_path_buf();
+            let mut current = base.to_path_buf();
             for part in relative.split('/').filter(|part| !part.is_empty()) {
                 current.push(part);
                 let current_norm = norm_path(&current);
@@ -50,6 +51,7 @@ fn upsert_file_row_with_metadata(
                         params![part, parent_id, current_norm, ts, ts],
                     )
                     .map_err(ApiError::from_db)?;
+                    new_dirs.push(current.clone());
                     Some(db.last_insert_rowid())
                 };
             }
@@ -141,6 +143,7 @@ fn recover_registration(storage: &Path, target: &Path, journal: &Path) -> ApiRes
     let file = std::fs::File::open(journal).map_err(io_error)?;
     let moves: Vec<RegistrationMove> = serde_json::from_reader(file)
         .map_err(|err| ApiError::internal(format!("下载登记恢复记录损坏: {err}")))?;
+    let single = moves.len() == 1 && moves[0].source.components().count() == 1;
     let mut paths = Vec::new();
     for entry in moves {
         let valid = |path: &Path| {
@@ -159,13 +162,26 @@ fn recover_registration(storage: &Path, target: &Path, journal: &Path) -> ApiRes
         {
             return Err(ApiError::internal("下载登记恢复记录包含非法路径"));
         }
+        // 多文件登记在目标目录下新建任务文件夹。恢复只清理该文件夹内的空目录。
+        let cleanup_base = if single {
+            None
+        } else {
+            Some(
+                entry.destination
+                    .ancestors()
+                    .nth(entry.source.components().count() + 1)
+                    .filter(|_| entry.destination.ends_with(&entry.source))
+                    .map(|base| storage.join(base))
+                    .ok_or_else(|| ApiError::internal("下载登记恢复记录包含非法路径"))?,
+            )
+        };
         let source = target.join(entry.source);
         let destination = storage.join(entry.destination);
         assert_inside(target, &source)?;
         assert_inside(storage, &destination)?;
-        paths.push((source, destination));
+        paths.push((source, destination, cleanup_base));
     }
-    for (source, destination) in paths.iter().rev() {
+    for (source, destination, _) in paths.iter().rev() {
         let source_exists = source.try_exists().map_err(io_error)?;
         let destination_exists = destination.try_exists().map_err(io_error)?;
         for path in [source, destination]
@@ -192,9 +208,12 @@ fn recover_registration(storage: &Path, target: &Path, journal: &Path) -> ApiRes
             }
         }
     }
-    for (_, destination) in paths {
+    for (_, destination, cleanup_base) in paths {
+        let Some(base) = cleanup_base else {
+            continue;
+        };
         let mut parent = destination.parent();
-        while let Some(directory) = parent.filter(|directory| *directory != storage) {
+        while let Some(directory) = parent.filter(|directory| *directory != base.as_path()) {
             let _ = std::fs::remove_dir(directory);
             parent = directory.parent();
         }
@@ -204,14 +223,15 @@ fn recover_registration(storage: &Path, target: &Path, journal: &Path) -> ApiRes
 }
 
 /// 离线任务完成后将 `target_dir` 中的文件移动并登记到文件树。
-/// 单文件挂在根目录，多文件保留目录结构；完成后清理暂存目录。
+/// 单文件直接进入目标目录，多文件保留目录结构；完成后清理暂存目录。
 pub fn register_completed_download(
     db: &mut Connection,
     storage: &Path,
     task_id: i64,
     target_dir: &str,
     task_name: &str,
-    finalize: impl FnOnce(&Transaction<'_>) -> ApiResult<()>,
+    destination_id: Option<i64>,
+    finalize: impl FnOnce(&Transaction<'_>, bool) -> ApiResult<()>,
 ) -> ApiResult<()> {
     let target = PathBuf::from(target_dir);
     let offline = storage.join(OFFLINE_DIR_NAME);
@@ -236,56 +256,64 @@ pub fn register_completed_download(
     let result = (|| -> ApiResult<()> {
         let tx = db.transaction().map_err(ApiError::from_db)?;
         let db = &tx;
+        let (base, parent_id) = match resolve_download_dir(db, storage, destination_id) {
+            Ok(directory) => (directory, destination_id),
+            Err(error) if destination_id.is_some() && error.status == 404 => {
+                (storage.to_path_buf(), None)
+            }
+            Err(error) => return Err(error),
+        };
         let mut planned = Vec::new();
+        let mut new_dirs = Vec::new();
         if !files.is_empty() {
-            let single = files.len() == 1
-                && norm_path(files[0].parent().unwrap_or_else(|| Path::new("."))) == target_dir;
+            let single = files.len() == 1 && files[0].parent() == Some(target.as_path());
             if single {
-                let dest = unique_path(&storage.join(files[0].file_name().unwrap_or_default()));
-                let root_id: Option<i64> = db
-                    .query_row(
-                        "SELECT id FROM files WHERE path = ?1",
-                        [norm_path(storage)],
-                        |r| r.get(0),
-                    )
-                    .optional()
-                    .map_err(ApiError::from_db)?;
+                let dest = unique_path(&base.join(files[0].file_name().unwrap_or_default()));
                 let metadata = std::fs::metadata(&files[0]).map_err(io_error)?;
-                upsert_file_row_with_metadata(db, storage, root_id, &dest, &metadata)?;
+                upsert_file_row_with_metadata(db, &base, parent_id, &dest, &metadata, &mut new_dirs)?;
                 planned.push((files[0].clone(), dest));
             } else {
-                let mut clean_name = if task_name.is_empty() {
+                let clean_name = replace_windows_reserved_chars(task_name);
+                let clean_name = clean_name.trim_end_matches(['.', ' ']);
+                let clean_name = if clean_name.is_empty() {
                     format!("任务-{task_id}")
                 } else {
-                    replace_windows_reserved_chars(task_name)
+                    clean_name.to_string()
                 };
-                if clean_name.is_empty() {
-                    clean_name = format!("任务-{task_id}");
-                }
-                let final_dir = unique_dir(db, storage, &clean_name)?;
+                let final_dir = unique_dir(db, &base, &clean_name)?;
                 let ts = now_iso();
                 db.execute(
                     "INSERT INTO files (name, parent_id, is_dir, path, size, mime, created_at, updated_at)
-                     VALUES (?1, NULL, 1, ?2, 0, '', ?3, ?4)",
+                     VALUES (?1, ?2, 1, ?3, 0, '', ?4, ?5)",
                     params![
                         final_dir
                             .file_name()
                             .unwrap_or_default()
                             .to_string_lossy()
                             .to_string(),
+                        parent_id,
                         norm_path(&final_dir),
                         ts,
                         ts
                     ],
                 )
                 .map_err(ApiError::from_db)?;
+                new_dirs.push(final_dir.clone());
+                let bundle_id = Some(db.last_insert_rowid());
                 for source in files {
                     let relative = source
                         .strip_prefix(&target)
                         .map_err(|_| ApiError::internal("下载文件不在任务暂存目录内"))?;
                     let dest = final_dir.join(relative);
                     let metadata = std::fs::metadata(&source).map_err(io_error)?;
-                    upsert_file_row_with_metadata(db, storage, None, &dest, &metadata)?;
+                    upsert_file_row_with_metadata(
+                        db,
+                        &final_dir,
+                        bundle_id,
+                        &dest,
+                        &metadata,
+                        &mut new_dirs,
+                    )?;
                     planned.push((source, dest));
                 }
             }
@@ -293,14 +321,14 @@ pub fn register_completed_download(
         if !planned.is_empty() {
             save_registration_journal(&journal, storage, &target, &planned)?;
             journal_written = true;
+            for directory in new_dirs {
+                std::fs::create_dir(directory).map_err(io_error)?;
+            }
             for (source, dest) in planned {
-                if let Some(parent) = dest.parent() {
-                    std::fs::create_dir_all(parent).map_err(io_error)?;
-                }
                 move_path(&source, &dest).map_err(io_error)?;
             }
         }
-        finalize(&tx)?;
+        finalize(&tx, parent_id != destination_id)?;
         tx.commit().map_err(ApiError::from_db)?;
         Ok(())
     })();

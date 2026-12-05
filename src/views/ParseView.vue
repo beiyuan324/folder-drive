@@ -15,7 +15,8 @@ import {
   makePendingKey,
 } from '@/domain/shares';
 import { formatSize } from '@/utils/format';
-import type { DriveFile, DriveParseResult, DriveShare } from '@/types';
+import type { DownloadDestination, DriveFile, DriveParseResult, DriveShare } from '@/types';
+import DownloadDirectoryPicker from '@/components/downloads/DownloadDirectoryPicker.vue';
 import FileIcon from '@/components/FileIcon.vue';
 
 const message = useMessage();
@@ -32,6 +33,7 @@ const {
 const activeIdx = computed(() => active.value ? parsed.value.indexOf(active.value) : -1);
 const pendingFids = ref(new Set<string>());
 const batchBusy = ref<'' | 'selected' | 'all'>('');
+const destination = ref<DownloadDestination | null>(null);
 let parseVersion = 0;
 const currentFileItems = computed(() => currentFiles.value.filter((f) => f.file));
 const isAllSelected = computed(() => currentFileItems.value.length > 0
@@ -122,7 +124,7 @@ async function downloadOne(file: DriveFile) {
   if (!share || pendingFids.value.has(pendingKey(share, file.fid))) return;
   setPending(share, [file], true);
   try {
-    const task = await tasks.downloadShare(share, file);
+    const task = await tasks.downloadShare(share, file, file.parent_id, destination.value?.id);
     if (task.gopeed_id) message.success(`已创建任务：${file.name}`);
     else message.warning(`下载任务正在确认：${file.name}`);
   } catch (e) {
@@ -137,13 +139,14 @@ async function downloadBatch(kind: 'selected' | 'all') {
   if (!share || batchBusy.value) return;
   batchBusy.value = kind;
   const crumbs = crumbStack.value;
+  const selectedDestination = destination.value;
   let targets: DriveFile[] = [];
   try {
     if (kind === 'all') {
       const confirmed = await new Promise<boolean>((resolve) => {
         dialog.warning({
           title: '全部下载确认',
-          content: '将为当前目录及子文件夹中的文件创建 Gopeed 下载任务。',
+          content: `当前目录及子文件夹中的文件将下载到${selectedDestination?.label ?? '网盘根目录'}。`,
           positiveText: '开始下载', negativeText: '取消',
           onPositiveClick: () => resolve(true), onNegativeClick: () => resolve(false),
           onClose: () => resolve(false), onMaskClick: () => resolve(false),
@@ -160,6 +163,7 @@ async function downloadBatch(kind: 'selected' | 'all') {
     setPending(share, targets, true);
     const { created, confirming } = await tasks.downloadShares(
       share, targets, (error, file) => handleDownloadError(error, share, file.name),
+      selectedDestination?.id,
     );
     message.info(`已创建 ${created}/${targets.length} 个下载任务${confirming ? `，${confirming} 个待确认` : ''}`);
     if (crumbStack.value === crumbs) selectedFids.value = new Set();
@@ -178,6 +182,7 @@ function clearAll() {
   parseVersion++;
   parsing.value = false;
   shareText.value = '';
+  destination.value = null;
   parsed.value = [];
   openShare(null);
 }
@@ -246,6 +251,7 @@ function clearAll() {
           </n-breadcrumb-item>
         </n-breadcrumb>
         <n-space size="small" align="center">
+          <download-directory-picker v-model="destination" :disabled="!!batchBusy" />
           <n-button
             v-if="selectedFids.size > 0"
             size="small"

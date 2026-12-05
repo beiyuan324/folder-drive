@@ -35,6 +35,7 @@ pub struct CreateTaskParams {
     pub uc: Option<Value>,
     pub cloud: Option<Value>,
     pub connections: Option<i64>,
+    pub destination_id: Option<i64>,
 }
 
 pub struct TaskService {
@@ -227,9 +228,19 @@ impl TaskService {
         store::clear_history(&db)
     }
 
+    pub(super) fn validate_destination(&self, destination_id: Option<i64>) -> ApiResult<()> {
+        if destination_id.is_some() {
+            let storage = self.storage.get();
+            let db = lock_db(&self.db)?;
+            files::resolve_download_dir(&db, &storage, destination_id)?;
+        }
+        Ok(())
+    }
+
     /// 创建任务：普通链接、种子和官方网盘直链均由 Gopeed 执行。
     pub async fn create(&self, params: CreateTaskParams) -> ApiResult<TaskDto> {
         let _guard = self.mutation_lock.lock().await;
+        self.validate_destination(params.destination_id)?;
         let offline = self.storage.offline_dir();
         std::fs::create_dir_all(&offline).map_err(|e| ApiError::from_io(&e))?;
         let mut url = params.url.clone().unwrap_or_default();
@@ -320,6 +331,9 @@ impl TaskService {
 
         let generation = self.gopeed.generation();
         metadata["pendingGopeed"] = json!(&generation);
+        if let Some(id) = params.destination_id {
+            metadata["destinationId"] = json!(id);
+        }
         let temp_dir = offline.join(format!("task-{}-{}", now_ms(), random_u64()));
         std::fs::create_dir_all(&temp_dir).map_err(|e| ApiError::from_io(&e))?;
         let (id, final_dir) = {

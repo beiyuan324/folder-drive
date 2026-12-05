@@ -208,6 +208,7 @@ pub(super) async fn sync_from_gopeed(service: &TaskService) -> ApiResult<()> {
         if status == "done" && row.status != "done" {
             let name = g.get("name").and_then(Value::as_str).unwrap_or("离线任务");
             let register_result = {
+                let _guard = service.storage.registration_lock.lock().await;
                 let storage = service.storage.get();
                 let mut db = lock_db(&service.db)?;
                 files::register_completed_download(
@@ -216,7 +217,14 @@ pub(super) async fn sync_from_gopeed(service: &TaskService) -> ApiResult<()> {
                     row.id,
                     &row.target_dir,
                     name,
-                    |tx| {
+                    meta["destinationId"].as_i64(),
+                    |tx, destination_missing| {
+                        if destination_missing {
+                            let mut meta = meta;
+                            meta.as_object_mut().unwrap().remove("destinationId");
+                            meta["destinationMissing"] = json!(true);
+                            store::update_metadata(tx, row.id, &meta)?;
+                        }
                         store::update_sync_state(tx, row.id, "done", 100.0, 0, Some(&now_iso()), "")
                     },
                 )
@@ -242,7 +250,7 @@ pub(super) async fn sync_from_gopeed(service: &TaskService) -> ApiResult<()> {
                 obj.insert("total".to_string(), json!(total));
             }
             let db = lock_db(&service.db)?;
-            store::update_metadata(&db, row.id, &meta);
+            store::update_metadata(&db, row.id, &meta)?;
         }
         let downloaded = json_u64(g.get("progress").and_then(|p| p.get("downloaded"))).unwrap_or(0);
         let downloaded = if total > 0 {

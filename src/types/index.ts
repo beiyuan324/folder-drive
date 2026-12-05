@@ -50,7 +50,14 @@ export interface TorrentTaskMetadata {
   name?: string;
 }
 
+export interface DownloadDestination {
+  id: number;
+  label: string;
+}
+
 export interface TaskMetadata {
+  destinationId?: number;
+  destinationMissing?: boolean;
   uc?: UcTaskMetadata;
   cloud?: CloudTaskMetadata;
   torrentInfo?: TorrentTaskMetadata;

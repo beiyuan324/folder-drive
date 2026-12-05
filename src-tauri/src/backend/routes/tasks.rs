@@ -8,7 +8,7 @@ use axum::Json;
 use serde_json::{json, Value};
 
 use crate::backend::error::{ApiError, ApiResult};
-use crate::backend::models::TaskDto;
+use crate::backend::models::{ParentRef, TaskDto};
 use crate::backend::settings::DownloadConfigPatch;
 use crate::backend::tasks::CreateTaskParams;
 use crate::backend::util::{json_field_string, json_i64};
@@ -44,6 +44,7 @@ pub async fn create_task(
         uc: object.and_then(|o| o.get("uc")).cloned(),
         cloud: object.and_then(|o| o.get("cloud")).cloned(),
         connections: json_i64(object.and_then(|o| o.get("connections"))),
+        destination_id: ParentRef::parse_json(body.get("destinationId")).as_option()?,
     };
     let task = state.tasks.create(params).await?;
     Ok((StatusCode::CREATED, Json(task)))

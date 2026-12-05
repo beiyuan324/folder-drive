@@ -585,7 +585,8 @@ async fn completed_gopeed_task_recovers_after_registration_process_exit() {
             id,
             &backend::util::norm_path(&staging),
             "direct.bin",
-            |_| {
+            None,
+            |_, _| {
                 std::process::exit(73);
             },
         );

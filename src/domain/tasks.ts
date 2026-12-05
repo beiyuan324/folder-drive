@@ -1,6 +1,8 @@
 import { DRIVE_NAMES } from '@/constants';
 import type { DrivePlatform, TaskItem, TaskStatus, TaskStatusMeta } from '@/types';
 
+export const DESTINATION_MISSING_NOTICE = '目标目录已不存在，文件已保存到网盘根目录';
+
 export const TASK_STATUS_META: Record<TaskStatus, TaskStatusMeta> = {
   queued: { label: '排队中', tagType: 'default' },
   running: { label: '下载中', tagType: 'info' },

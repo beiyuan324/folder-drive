@@ -13,6 +13,7 @@ import {
   PhWarningCircle as WarnIcon,
 } from '@phosphor-icons/vue';
 import {
+  DESTINATION_MISSING_NOTICE,
   TASK_STATUS_META,
   getTaskDownloadedBytes,
   getTaskEta,
@@ -84,6 +85,7 @@ function iconColor(status: TaskStatus): string | undefined {
           {{ task.error }}
         </span>
         <span v-else-if="task.status === 'queued' && !task.gopeed_id">正在确认下载任务</span>
+        <span v-else-if="task.metadata?.destinationMissing">{{ DESTINATION_MISSING_NOTICE }}</span>
       </div>
 
       <!-- Cookie 失效特别引导条 -->

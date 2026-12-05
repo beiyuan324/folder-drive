@@ -16,7 +16,8 @@ import {
   PhMagnetStraight as TorrentIcon,
 } from '@phosphor-icons/vue';
 import { formatSize } from '@/utils/format';
-import type { TaskSource } from '@/types';
+import type { DownloadDestination, TaskSource } from '@/types';
+import DownloadDirectoryPicker from './DownloadDirectoryPicker.vue';
 
 const props = defineProps<{
   show: boolean;
@@ -25,13 +26,14 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:show': [value: boolean];
-  submit: [payload: { source: TaskSource; url: string; file: File | null }];
+  submit: [payload: { source: TaskSource; url: string; file: File | null; destinationId?: number }];
 }>();
 
 const message = useMessage();
 const source = ref<TaskSource>('url');
 const url = ref('');
 const torrentFile = ref<File | null>(null);
+const destination = ref<DownloadDestination | null>(null);
 
 watch(
   () => props.show,
@@ -39,11 +41,13 @@ watch(
     if (!open) {
       url.value = '';
       torrentFile.value = null;
+      destination.value = null;
     }
   },
 );
 
 function submitForm() {
+  if (props.creating) return;
   if ((source.value === 'url' || source.value === 'magnet') && !url.value.trim()) {
     message.warning('请输入下载链接');
     return;
@@ -56,6 +60,7 @@ function submitForm() {
     source: source.value,
     url: url.value.trim(),
     file: torrentFile.value,
+    destinationId: destination.value?.id,
   });
 }
 </script>
@@ -88,7 +93,6 @@ function submitForm() {
         :placeholder="
           source === 'url' ? '粘贴 HTTP / HTTPS 下载链接' : '粘贴 magnet: 磁力链接'
         "
-        class="source-input"
         :input-props="{ 'aria-label': source === 'url' ? '下载链接' : '磁力链接' }"
         autofocus
         @keydown.enter="submitForm"
@@ -118,6 +122,10 @@ function submitForm() {
       </label>
     </template>
 
+    <div class="destination-field">
+      <download-directory-picker v-model="destination" :disabled="creating" />
+    </div>
+
     <template #footer>
       <n-space justify="end">
         <n-button @click="emit('update:show', false)">取消</n-button>
@@ -146,8 +154,8 @@ function submitForm() {
   gap: 6px;
   white-space: nowrap;
 }
-.source-input {
-  margin-bottom: 8px;
+.destination-field {
+  margin-top: 12px;
 }
 .torrent-picker {
   position: relative;

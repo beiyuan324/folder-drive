@@ -1,0 +1,135 @@
+<script setup lang="ts">
+import { ref, watch } from 'vue';
+import { NBreadcrumb, NBreadcrumbItem, NButton, NIcon, NPopover, NSpin } from 'naive-ui';
+import { PhFolderSimple as FolderIcon } from '@phosphor-icons/vue';
+import { api } from '@/api';
+import { getErrorMessage } from '@/utils/format';
+import type { DownloadDestination, FileNode } from '@/types';
+
+const props = defineProps<{ disabled?: boolean }>();
+const destination = defineModel<DownloadDestination | null>({ required: true });
+
+const rootLabel = '网盘根目录';
+const show = ref(false);
+const breadcrumbs = ref<FileNode[]>([]);
+const folders = ref<FileNode[]>([]);
+const loading = ref(false);
+const error = ref('');
+let request = 0;
+
+async function browse(path: FileNode[]) {
+  const version = ++request;
+  breadcrumbs.value = path;
+  folders.value = [];
+  error.value = '';
+  loading.value = true;
+  try {
+    const entries = await api.listFiles(path.at(-1)?.id ?? null);
+    if (version === request) folders.value = entries.filter((entry) => entry.is_dir);
+  } catch (e) {
+    if (version === request) error.value = getErrorMessage(e, '读取目录失败');
+  } finally {
+    if (version === request) loading.value = false;
+  }
+}
+
+function toggle(open: boolean) {
+  show.value = open;
+  if (open) void browse([]);
+  else request++;
+}
+
+watch(() => props.disabled, (disabled) => {
+  if (disabled && show.value) toggle(false);
+});
+
+function selectCurrent() {
+  const folder = breadcrumbs.value.at(-1);
+  destination.value = folder
+    ? { id: folder.id, label: breadcrumbs.value.map((entry) => entry.name).join(' / ') }
+    : null;
+  toggle(false);
+}
+</script>
+
+<template>
+  <n-popover :show="show" trigger="click" placement="bottom-start" @update:show="toggle">
+    <template #trigger>
+      <n-button secondary :disabled="disabled" :title="destination?.label ?? rootLabel">
+        <template #icon><n-icon :component="FolderIcon" /></template>
+        <span class="destination-label">下载到 {{ destination?.label ?? rootLabel }}</span>
+      </n-button>
+    </template>
+
+    <div class="directory-browser">
+      <n-breadcrumb>
+        <n-breadcrumb-item>
+          <n-button v-if="breadcrumbs.length" text @click="browse([])">{{ rootLabel }}</n-button>
+          <span v-else>{{ rootLabel }}</span>
+        </n-breadcrumb-item>
+        <n-breadcrumb-item
+          v-for="(folder, index) in breadcrumbs"
+          :key="folder.id"
+        >
+          <n-button v-if="index < breadcrumbs.length - 1" text @click="browse(breadcrumbs.slice(0, index + 1))">
+            {{ folder.name }}
+          </n-button>
+          <span v-else>{{ folder.name }}</span>
+        </n-breadcrumb-item>
+      </n-breadcrumb>
+
+      <div class="directory-list" aria-live="polite">
+        <n-spin v-if="loading" size="small" />
+        <div v-else-if="error" class="directory-status" role="alert">{{ error }}</div>
+        <div v-else-if="!folders.length" class="directory-status">没有子文件夹</div>
+        <n-button
+          v-for="folder in folders"
+          :key="folder.id"
+          text
+          class="directory-entry"
+          @click="browse([...breadcrumbs, folder])"
+        >
+          <template #icon><n-icon :component="FolderIcon" /></template>
+          <span class="destination-label" :title="folder.name">{{ folder.name }}</span>
+        </n-button>
+      </div>
+
+      <n-button
+        size="small"
+        type="primary"
+        :disabled="breadcrumbs.length > 0 && (loading || !!error)"
+        @click="selectCurrent"
+      >
+        选择当前目录
+      </n-button>
+    </div>
+  </n-popover>
+</template>
+
+<style scoped>
+.destination-label {
+  max-width: 245px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.directory-browser {
+  width: 290px;
+}
+.directory-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 32px;
+  max-height: 210px;
+  overflow: auto;
+  margin: 12px 0;
+}
+.directory-status {
+  color: var(--zinc-500);
+}
+.directory-entry {
+  max-width: 100%;
+}
+</style>
