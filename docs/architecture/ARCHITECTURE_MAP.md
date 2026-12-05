@@ -42,7 +42,7 @@ flowchart TD
 
 | 概念 | 权威来源 | 入口及边界 |
 | --- | --- | --- |
-| 文件及文件树 | 磁盘内容与 `backend/files` 管理的 `files` 索引 | 文件 HTTP 路由。文件 `id` 是持久化索引标识，上传和下载登记需协调磁盘与 SQLite |
+| 文件及文件树 | 磁盘内容与 `backend/files` 管理的 `files` 索引 | 文件 HTTP 路由。文件 `id` 是持久化索引标识，上传和下载登记协调磁盘与 SQLite。私有的 `files/registration.rs` 持有下载完成登记、恢复日志与失败恢复 |
 | 存储根与迁移 | `backend/config.rs` 定义默认位置和内存句柄，`settings` 持久化选址 | `storage_migration` 独占写入并组织同一事务，文件、任务、设置各自操作所属表 |
 | 下载任务 | `backend/tasks` 拥有 `tasks` 表和状态，Gopeed 提供引擎任务状态与传输数据 | `TaskService` 创建、暂停、继续、删除、查询和同步。Gopeed 启停与通信由 `gopeed.rs` 管理 |
 | 前端任务快照 | `src/stores/tasks.ts` | 布局启动轮询，下载页和通知读取快照，分享页和历史页经 store 写入。历史查询有独立的后端筛选、排序及上限 |
