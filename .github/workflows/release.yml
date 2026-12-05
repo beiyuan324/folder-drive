@@ -1,0 +1,69 @@
+name: 发布 Windows 正式版本
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布的正式版本标签，例如 v2.3.0'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: folder-drive-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: 核对正式标签、版本和签名配置
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node .github/release.mjs preflight
+
+      # 手动补发旧标签时，从工作流提交读取验证动作，应用源码仍来自标签。
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-workflow
+          sparse-checkout: .github/actions/windows-checks
+          persist-credentials: false
+
+      - uses: ./.release-workflow/.github/actions/windows-checks
+
+      - name: 构建签名安装包
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis -- --locked
+
+      - name: 通过 GitHub CLI 上传至草稿
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/release.mjs upload
+
+      - name: 确认更新产物完整后公开发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/release.mjs publish
