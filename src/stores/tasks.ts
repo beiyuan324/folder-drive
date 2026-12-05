@@ -88,6 +88,7 @@ export const useTasksStore = defineStore('tasks', () => {
   async function redownload(t: TaskItem): Promise<string> {
     if (t.source === 'quark' || t.source === 'baidu' || t.source === 'xunlei') {
       const task = await api.redownloadShare(t.id);
+      await refreshAfterWrite();
       return task.gopeed_id ? '已重新解析官方直链并创建任务' : '重新下载任务正在确认';
     }
     if (t.source === 'uc') {
@@ -121,9 +122,10 @@ export const useTasksStore = defineStore('tasks', () => {
         shareLink: r.shareLink,
         parentFid,
       });
+      await refreshAfterWrite();
       return task.gopeed_id ? '已创建重新下载任务' : '重新下载任务正在确认';
     }
-    const task = await api.createTask({ source: t.source, url: t.source_url });
+    const task = await create({ source: t.source, url: t.source_url });
     return task.gopeed_id ? '已创建重新下载任务' : '重新下载任务正在确认';
   }
 

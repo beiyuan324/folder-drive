@@ -147,8 +147,10 @@ test('任务写入完成后跳过旧轮询并合并后续刷新', async () => {
 test('历史重下使用当前会话并保留旧 UC 记录的目录遍历', async () => {
   const mods = await loadCompiledFrontendModules();
   try {
-    const { redownload } = mods.useTasksStore(createPinia());
+    const store = mods.useTasksStore(createPinia());
+    const { redownload } = store;
     const calls = [];
+    let reads = 0;
     const shareLink = 'https://drive.uc.cn/s/history';
     const share = {
       platform: 'uc', shareId: 'history', shareLink, pdirFid: null,
@@ -156,6 +158,7 @@ test('历史重下使用当前会话并保留旧 UC 记录的目录遍历', asyn
       files: [{ fid: 'dir', file: false }],
     };
     Object.assign(mods.api, {
+      listTasks: async () => [{ id: ++reads, status: 'queued' }],
       ucParse: async (link) => { assert.equal(link, shareLink); return share; },
       listShareFolder: async (current, dir) => {
         assert.equal(current, share);
@@ -170,6 +173,7 @@ test('历史重下使用当前会话并保留旧 UC 记录的目录遍历', asyn
     });
     const oldUc = { source: 'uc', metadata: { uc: { shareLink, fid: 'file' } } };
     assert.equal(await redownload(oldUc), '已创建重新下载任务');
+    assert.deepEqual(store.tasks, [{ id: 1, status: 'queued' }]);
     assert.deepEqual(calls.splice(0), ['dir', 'child', {
       shareId: 'history', stoken: 'new-share-token', fid: 'file', shareFidToken: 'new-file-token',
       filename: 'new.bin', size: 20, ctoken: 'new-cookie-token', cookies: 'fixture=1',
@@ -180,9 +184,40 @@ test('历史重下使用当前会话并保留旧 UC 记录的目录遍历', asyn
       source: 'uc', metadata: { uc: { shareLink, fid: 'missing' } },
     }), /分享中已找不到该文件/);
     assert.deepEqual(calls.splice(0), ['dir', 'child']);
+    assert.equal(reads, 1);
     assert.equal(await redownload({ source: 'quark', id: 71 }), '已重新解析官方直链并创建任务');
+    assert.deepEqual(store.tasks, [{ id: 2, status: 'queued' }]);
     await redownload({ source: 'url', source_url: 'https://example.test/file' });
+    assert.deepEqual(store.tasks, [{ id: 3, status: 'queued' }]);
     assert.deepEqual(calls, [71, { source: 'url', url: 'https://example.test/file' }]);
+  } finally {
+    await rm(mods.outRoot, { recursive: true, force: true });
+  }
+});
+
+test('并发历史重下完成后废弃旧轮询，并共用一次新读取', async () => {
+  const mods = await loadCompiledFrontendModules();
+  try {
+    const store = mods.useTasksStore(createPinia());
+    const stale = Promise.withResolvers();
+    let reads = 0;
+    Object.assign(mods.api, {
+      listTasks: async () => {
+        if (++reads === 1) return stale.promise;
+        assert.deepEqual(store.tasks, []);
+        return [{ id: 2, status: 'queued' }];
+      },
+      createTask: async () => ({}),
+      redownloadShare: async () => ({}),
+    });
+    const poll = store.refresh();
+    const url = store.redownload({ source: 'url' });
+    const share = store.redownload({ id: 7, source: 'quark' });
+    await new Promise(setImmediate);
+    stale.resolve([{ id: 1, status: 'running' }]);
+    await Promise.all([poll, url, share]);
+    assert.equal(reads, 2);
+    assert.deepEqual(store.tasks, [{ id: 2, status: 'queued' }]);
   } finally {
     await rm(mods.outRoot, { recursive: true, force: true });
   }

@@ -8,11 +8,15 @@ import { runArchChecks } from './arch-check.mjs';
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
+const gopeedDestination = 'bin/gopeed/gopeed-web.exe';
+const bundle = { resources: { ['../' + gopeedDestination]: 'gopeed-web.exe' } };
+
 async function createFixtureRepo(files = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'folder-drive-arch-'));
   const baseFiles = {
     'package.json': JSON.stringify({ name: 'folder-drive', version: '2.3.3' }),
-    'src-tauri/tauri.conf.json': JSON.stringify({ version: '2.3.3' }),
+    'src-tauri/tauri.conf.json': JSON.stringify({ version: '2.3.3', bundle }),
+    'build-deps/gopeed.json': JSON.stringify({ destination: gopeedDestination }),
     'src-tauri/Cargo.toml': '[package]\nname = "folder-drive"\nversion = "2.3.3"\n',
     'src/types/index.ts': 'export interface Item { id: number }\n',
     'src/constants/index.ts': "export const KEY = 'ucd2-theme';\n",
@@ -163,9 +167,26 @@ test('检出文件域反向依赖和迁移编排跨层访问文件表', async ()
   }
 });
 
+test('拒绝多余安装资源、额外 sidecar 及缺少固定引擎的配置', async () => {
+  for (const badBundle of [
+    { resources: { ...bundle.resources, '../server-dist': 'server' } },
+    { ...bundle, externalBin: ['bin/node'] },
+    { resources: {} },
+  ]) {
+    const dir = await createFixtureRepo({
+      'src-tauri/tauri.conf.json': JSON.stringify({ version: '2.3.3', bundle: badBundle }),
+    });
+    try {
+      assert.match(runArchChecks(dir).violations.join('\n'), /^\[tauri-resources\]/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
 test('检出 package.json 与 tauri.conf.json 版本号不一致', async () => {
   const dir = await createFixtureRepo({
-    'src-tauri/tauri.conf.json': JSON.stringify({ version: '2.3.4' }),
+    'src-tauri/tauri.conf.json': JSON.stringify({ version: '2.3.4', bundle }),
   });
   try {
     const result = runArchChecks(dir);

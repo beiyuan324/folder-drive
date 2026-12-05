@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use folder_drive_lib::backend::util::random_u64;
 use folder_drive_lib::backend::{self, routes, AppState, StartOptions};
-use reqwest::{Client, Method, StatusCode};
+use reqwest::{header, Client, Method, StatusCode};
 use serde_json::{json, Value};
 
 struct LocalApp {
@@ -189,6 +189,112 @@ async fn health_settings_and_task_config_contracts() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(updated["ucConnections"], 1000);
     assert_eq!(updated["maxRunning"], 5);
+}
+
+#[tokio::test]
+async fn loopback_preflight_and_range_headers_keep_the_browser_contract() {
+    let app = LocalApp::start("cors").await;
+    let url = format!("{}/api/files", app.base);
+    for origin in [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://[::1]:5173",
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+    ] {
+        let response = app
+            .http
+            .request(Method::OPTIONS, &url)
+            .header(header::ORIGIN, origin)
+            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+            .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "Range")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        let headers = response.headers();
+        assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], origin);
+        assert_eq!(headers[header::VARY], "Origin");
+        assert_eq!(
+            headers[header::ACCESS_CONTROL_ALLOW_METHODS],
+            "GET,POST,PUT,PATCH,DELETE,OPTIONS"
+        );
+        assert_eq!(
+            headers[header::ACCESS_CONTROL_ALLOW_HEADERS],
+            "Content-Type,Range"
+        );
+        assert_eq!(
+            headers[header::ACCESS_CONTROL_EXPOSE_HEADERS],
+            "Content-Range,Content-Length,Accept-Ranges"
+        );
+    }
+
+    for (host, origin, error) in [
+        (
+            "example.test",
+            "http://localhost:5173",
+            "本地接口仅接受回环地址",
+        ),
+        (
+            "127.0.0.1",
+            "http://example.test",
+            "禁止外部网页访问本地网盘接口",
+        ),
+    ] {
+        let response = app
+            .http
+            .request(Method::OPTIONS, &url)
+            .header(header::HOST, host)
+            .header(header::ORIGIN, origin)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert!(!response
+            .headers()
+            .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
+        assert_eq!(response.json::<Value>().await.unwrap()["error"], error);
+    }
+}
+
+#[tokio::test]
+async fn legacy_database_preserves_tasks_and_enables_wal_and_foreign_keys() {
+    let app = LocalApp::start("legacy-db").await;
+    let path = app.root.join("legacy.db");
+    {
+        let legacy = rusqlite::Connection::open(&path).unwrap();
+        legacy
+            .execute_batch(
+                "CREATE TABLE tasks (id INTEGER PRIMARY KEY, source_url TEXT NOT NULL);
+                 INSERT INTO tasks VALUES (42, 'https://example.test/file');",
+            )
+            .unwrap();
+    }
+
+    // 第二次打开验证迁移可重复执行，旧记录及新字段写入均可保留。
+    for expected in ["", "{}"] {
+        let db = backend::db::open_db(&path).unwrap();
+        let journal_mode: String = db
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .unwrap();
+        let foreign_keys: i64 = db
+            .pragma_query_value(None, "foreign_keys", |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal_mode, "wal");
+        assert_eq!(foreign_keys, 1);
+        let (url, metadata): (String, String) = db
+            .query_row(
+                "SELECT source_url, metadata FROM tasks WHERE id = 42",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(url, "https://example.test/file");
+        assert_eq!(metadata, expected);
+        db.execute("UPDATE tasks SET metadata = '{}' WHERE id = 42", [])
+            .unwrap();
+    }
 }
 
 #[tokio::test]
