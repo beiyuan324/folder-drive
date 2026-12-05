@@ -1,0 +1,60 @@
+name: Windows 项目检查
+description: 安装锁定依赖并运行架构、前端、Rust 与 Gopeed 契约检查
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: x86_64-pc-windows-msvc
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: src-tauri
+
+    - name: 安装锁定的前端依赖
+      shell: pwsh
+      run: npm ci
+
+    - name: 下载并校验固定 gopeed 引擎
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        $dependency = Get-Content -LiteralPath build-deps/gopeed.json -Raw | ConvertFrom-Json
+        if ($dependency.url -ne 'https://github.com/beiyuan324/folder-drive/releases/download/build-deps-v1/gopeed-web.exe') {
+          throw '构建依赖地址不符合固定来源'
+        }
+        $enginePath = Join-Path $env:GITHUB_WORKSPACE 'bin/gopeed/gopeed-web.exe'
+        New-Item -ItemType Directory -Path (Split-Path -Parent $enginePath) -Force | Out-Null
+        gh release download build-deps-v1 --repo beiyuan324/folder-drive --pattern gopeed-web.exe --output $enginePath --clobber
+        if ($LASTEXITCODE -ne 0) { throw '下载固定 gopeed 引擎失败' }
+        $actualHash = (Get-FileHash -LiteralPath $enginePath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actualHash -ne $dependency.sha256.ToLowerInvariant()) {
+          throw 'gopeed SHA-256 不匹配，停止发布'
+        }
+
+    - name: 前端类型检查
+      shell: pwsh
+      run: npm run check
+
+    - name: 架构规范守护检查
+      shell: pwsh
+      run: npm run check:arch
+
+    - name: 前端与工具链单元测试
+      shell: pwsh
+      run: npm test
+
+    - name: Rust 格式与静态检查
+      shell: pwsh
+      run: |
+        cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+        cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+
+    - name: Rust 单元与接口契约测试
+      shell: pwsh
+      run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --test dependency_replacements --test http_api
+
+    - name: 官方网盘下载集成测试
+      shell: pwsh
+      run: npm run test:cloud
