@@ -41,7 +41,7 @@ const focusHint = ref<{ label: string; x: number; y: number } | null>(null);
 
 function showFocusHint(event: FocusEvent) {
   const button = event.target;
-  if (!(button instanceof HTMLButtonElement) || !button.matches(':focus-visible') || button.textContent?.trim()) return;
+  if (!(button instanceof HTMLButtonElement) || !button.matches(':focus-visible') || button.innerText.trim()) return;
   const label = button.getAttribute('aria-label');
   if (!label || button.matches(':hover')) return;
   const rect = button.getBoundingClientRect();

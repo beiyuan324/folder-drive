@@ -159,7 +159,17 @@ function selectCurrent() {
 .directory-entry {
   max-width: 100%;
 }
+.directory-trigger:focus-visible {
+  min-height: var(--n-height);
+  height: auto;
+}
 .directory-entry:focus-visible {
   outline-offset: -2px;
+}
+.directory-trigger:focus-visible .destination-label,
+.directory-entry:focus-visible .destination-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
 }
 </style>

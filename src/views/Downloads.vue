@@ -151,6 +151,7 @@ function confirmDelete(t: TaskItem) {
         message.success('已删除');
       } catch (e) {
         message.error(getErrorMessage(e, '删除任务失败'));
+        return false;
       }
     },
   });
