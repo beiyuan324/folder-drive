@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { getErrorMessage } from '@/utils/format';
 import { api } from '@/api';
 import type { FileNode } from '@/types';
@@ -10,7 +10,8 @@ export const useFilesStore = defineStore('files', () => {
   const breadcrumbs = ref<FileNode[]>([]);
   const loading = ref(false);
   const error = ref('');
-  const uploading = ref(false);
+  const activeUploads = ref(0);
+  const uploading = computed(() => activeUploads.value > 0);
   const showUpload = ref(false);
   const searchQuery = ref('');
   const searchResults = ref<FileNode[]>([]);
@@ -80,12 +81,12 @@ export const useFilesStore = defineStore('files', () => {
   }
 
   async function upload(files: File[]) {
-    uploading.value = true;
+    activeUploads.value++;
     try {
       await api.upload(currentDir.value, files);
       await refresh();
     } finally {
-      uploading.value = false;
+      activeUploads.value--;
     }
   }
 

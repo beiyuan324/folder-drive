@@ -54,12 +54,14 @@ const emptyDescription = computed(() =>
 );
 
 const filePage = ref<HTMLElement | null>(null);
+const directoryTitle = ref<HTMLElement | null>(null);
 watch(
   () => files.currentDir,
   () => {
     selectedId.value = null;
     category.value = 'all';
     filePage.value?.parentElement?.scrollTo(0, 0);
+    directoryTitle.value?.focus({ preventScroll: true });
   },
 );
 watch(() => files.searchTarget, async (target) => {
@@ -69,7 +71,7 @@ watch(() => files.searchTarget, async (target) => {
   selectedId.value = target.is_dir ? null : target.id;
   await nextTick();
   if (target.is_dir) {
-    filePage.value?.scrollIntoView();
+    directoryTitle.value?.focus();
     return;
   }
   const match = filePage.value?.querySelector<HTMLElement>('.row-selected, .grid-item.selected');
@@ -227,7 +229,7 @@ async function handleUpload(selected: File[], closeModal = false) {
   try {
     await files.upload(selected);
     message.success(`已上传 ${selected.length} 个文件`);
-    if (closeModal) files.showUpload = false;
+    if (closeModal && !files.uploading) files.showUpload = false;
   } catch (e) {
     message.error(getErrorMessage(e, '上传失败'));
   }
@@ -246,13 +248,13 @@ onActivated(() => files.refresh());
   <div
     ref="filePage"
     class="file-page"
-    @dragenter.prevent="dragDepth++"
+    @dragenter.prevent="$event.dataTransfer?.types.includes('Files') && dragDepth++"
     @dragover.prevent
-    @dragleave.prevent="dragDepth--"
+    @dragleave.prevent="$event.dataTransfer?.types.includes('Files') && dragDepth--"
     @drop.prevent="onDrop"
   >
     <div class="page-head">
-      <h1 class="page-title">{{ currentTitle }}</h1>
+      <h1 ref="directoryTitle" class="page-title" tabindex="-1">{{ currentTitle }}</h1>
       <n-button type="primary" :loading="files.uploading" @click="files.showUpload = true">
         <template #icon><n-icon :component="UploadIcon" /></template>上传文件
       </n-button>

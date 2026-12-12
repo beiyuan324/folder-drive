@@ -240,7 +240,7 @@ function clearAll() {
   margin-top: 2px;
   overflow-wrap: anywhere;
   font-size: 11.5px;
-  color: var(--danger);
+  color: color-mix(in srgb, var(--danger) 85%, var(--zinc-900));
 }
 .history-error {
   overflow-wrap: anywhere;
