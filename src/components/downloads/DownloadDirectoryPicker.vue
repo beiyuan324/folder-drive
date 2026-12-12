@@ -13,6 +13,7 @@ const destination = defineModel<DownloadDestination | null>({ required: true });
 const rootLabel = '网盘根目录';
 const show = ref(false);
 const browser = ref<HTMLDivElement | null>(null);
+const popover = ref<InstanceType<typeof NPopover> | null>(null);
 const breadcrumbs = ref<FileNode[]>([]);
 const folders = ref<FileNode[]>([]);
 const loading = ref(false);
@@ -35,6 +36,10 @@ async function browse(path: FileNode[]) {
     if (version === request) loading.value = false;
   }
 }
+
+watch(loading, () => {
+  if (show.value) popover.value?.syncPosition();
+}, { flush: 'post' });
 
 function toggle(open: boolean) {
   show.value = open;
@@ -60,7 +65,7 @@ function selectCurrent() {
 </script>
 
 <template>
-  <n-popover :show="show" trigger="click" internal-trap-focus placement="bottom-start" @update:show="toggle">
+  <n-popover ref="popover" :show="show" trigger="click" internal-trap-focus placement="bottom-start" @update:show="toggle">
     <template #trigger>
       <n-button secondary class="directory-trigger" :disabled="disabled" :title="destination?.label ?? rootLabel">
         <template #icon><n-icon :component="FolderIcon" /></template>
@@ -121,15 +126,22 @@ function selectCurrent() {
   text-overflow: ellipsis;
 }
 .directory-browser {
-  width: min(290px, calc(100vw - 48px));
-  max-height: calc(100dvh - 64px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: min(290px, calc(100vw - 88px));
+  max-height: calc(50dvh - 56px);
   overflow: auto;
   overflow-wrap: anywhere;
 }
 .directory-browser:focus-visible {
   outline-offset: -2px;
 }
+.directory-browser :deep(.n-breadcrumb) {
+  flex-shrink: 0;
+}
 .directory-list {
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
