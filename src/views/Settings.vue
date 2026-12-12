@@ -105,6 +105,7 @@ const savingDl = ref(false);
 
 async function refreshAll() {
   loading.value = true;
+  storageChanged.value = false;
   await Promise.all([
     settings.load(),
     api
@@ -169,7 +170,10 @@ onActivated(refreshAll);
           </n-radio-group>
         </n-card>
         <!-- 存储目录 -->
-        <n-card class="card" title="存储目录" :bordered="false">
+        <n-alert v-if="settings.loadFailed" type="error">
+          存储目录、下载引擎和下载偏好读取失败，请点击「刷新状态」重试。
+        </n-alert>
+        <n-card v-else class="card" title="存储目录" :bordered="false">
           <div class="storage-edit">
             <div class="storage-input-row">
               <n-input
@@ -263,7 +267,7 @@ onActivated(refreshAll);
                 <span class="mono inline-mono">{{ base || `127.0.0.1:${BACKEND_DEFAULTS.port}` }}</span>
               </div>
             </n-descriptions-item>
-            <n-descriptions-item label="下载引擎">
+            <n-descriptions-item v-if="!settings.loadFailed" label="下载引擎">
               <div class="status-cell">
                 <n-tag
                   :type="settings.info?.gopeed.running ? 'success' : 'warning'"
@@ -281,7 +285,7 @@ onActivated(refreshAll);
         </n-card>
 
         <!-- 下载并发调优 -->
-        <n-card class="card" title="下载偏好" :bordered="false">
+        <n-card v-if="!settings.loadFailed" class="card" title="下载偏好" :bordered="false">
           <div class="dl-row">
             <span class="dl-name">UC 连接数</span>
             <div class="dl-input-wrapper">

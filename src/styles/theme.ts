@@ -63,6 +63,14 @@ function themeOverrides(
 }
 
 export const lightOverrides = themeOverrides(light, light.surface, light.divider);
+lightOverrides.Button = {
+  ...controls.Button,
+  colorWarning: '#794B00',
+  textColorTextWarning: '#794B00',
+  textColorTextHoverWarning: '#633D00',
+  textColorTextFocusWarning: '#633D00',
+  textColorTextPressedWarning: '#503100',
+};
 lightOverrides.Tag = {
   ...controls.Tag,
   textColorInfo: '#005AB8',

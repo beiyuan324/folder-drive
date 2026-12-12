@@ -42,8 +42,8 @@ const filteredHistory = computed(() => {
   if (!q) return history.value;
   return history.value.filter((t) => {
     const name = fileName(t).toLowerCase();
-    const source = (t.source || '').toLowerCase();
-    return name.includes(q) || source.includes(q);
+    return name.includes(q) || t.source.toLowerCase().includes(q)
+      || getTaskSourceLabel(t.source).toLowerCase().includes(q);
   });
 });
 

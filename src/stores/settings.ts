@@ -23,6 +23,7 @@ export const useSettingsStore = defineStore('settings', () => {
 
   const info = ref<Omit<SettingsInfo, 'download'> | null>(null);
   const downloadConfig = ref<DownloadConfig>({ ...DEFAULT_DOWNLOAD_CONFIG });
+  const loadFailed = ref(false);
 
   function applyTheme(mode: ThemeMode) {
     themeMode.value = mode;
@@ -40,8 +41,9 @@ export const useSettingsStore = defineStore('settings', () => {
       const { download, ...next } = await api.settings();
       info.value = next;
       if (download) downloadConfig.value = { ...DEFAULT_DOWNLOAD_CONFIG, ...download };
+      loadFailed.value = false;
     } catch {
-      /* 后端暂不可达 */
+      loadFailed.value = true;
     }
   }
 
@@ -64,6 +66,7 @@ export const useSettingsStore = defineStore('settings', () => {
     systemDark,
     isDark,
     info,
+    loadFailed,
     downloadConfig,
     applyTheme,
     systemThemeListener,

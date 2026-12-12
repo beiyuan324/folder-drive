@@ -110,7 +110,8 @@ function openRename(node: FileNode) {
 
 async function confirmRename(rawName: string) {
   const name = rawName.trim();
-  if (!name || !renameTarget.value) return;
+  if (!name) return message.warning('请输入新名称');
+  if (!renameTarget.value) return;
   try {
     await files.rename(renameTarget.value.id, name);
     showRename.value = false;
@@ -236,12 +237,11 @@ onActivated(() => files.refresh());
       </n-button>
     </div>
 
-    <div class="file-categories" role="tablist" aria-label="文件类型">
+    <div class="file-categories" role="group" aria-label="文件类型">
       <button
         v-for="item in categories"
         :key="item.key"
-        role="tab"
-        :aria-selected="category === item.key"
+        :aria-pressed="category === item.key"
         :class="{ active: category === item.key }"
         @click="
           category = item.key;

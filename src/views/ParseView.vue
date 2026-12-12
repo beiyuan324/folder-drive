@@ -86,7 +86,7 @@ async function parseAll() {
     }
     if (parsed.value.length) {
       message.success(`已解析 ${parsed.value.length}/${links.length} 个分享`);
-      switchLink(0);
+      if (!active.value) switchLink(0);
     }
   } finally {
     if (request === parseVersion) parsing.value = false;
