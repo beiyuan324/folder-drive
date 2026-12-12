@@ -155,6 +155,10 @@ const emit = defineEmits<{
   cursor: pointer;
   transition: color 0.12s ease;
 }
+.list-table tr:focus-visible .file-name-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .file-name-text:hover {
   color: var(--accent);
 }

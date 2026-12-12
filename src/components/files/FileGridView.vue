@@ -144,6 +144,11 @@ const emit = defineEmits<{
   word-break: break-all;
   height: 36px;
 }
+.grid-item:focus-visible .grid-name {
+  display: block;
+  height: auto;
+  min-height: 36px;
+}
 .grid-meta {
   font-size: 10px;
   color: var(--zinc-500);

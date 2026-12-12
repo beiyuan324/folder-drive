@@ -27,6 +27,7 @@ const tasks = useTasksStore();
 const shareText = ref('');
 const parsing = ref(false);
 const parseErrors = ref<string[]>([]);
+const batchErrors = ref<string[]>([]);
 const parsed = ref<DriveParseResult[]>([]);
 const {
   active, crumbStack, currentFiles, folderLoading, selectedFids,
@@ -73,6 +74,7 @@ async function parseAll() {
   if (!links.length) return message.warning('请输入分享链接');
   const request = ++parseVersion;
   parsing.value = true;
+  batchErrors.value = [];
   parseErrors.value = [];
   parsed.value = [];
   openShare(null);
@@ -170,8 +172,14 @@ async function downloadBatch(kind: 'selected' | 'all') {
     targets = targets.filter((f) => !pendingFids.value.has(pendingKey(share, f.fid)));
     if (!targets.length) return message.info('没有可创建的下载任务');
     setPending(share, targets, true);
+    batchErrors.value = [];
+    const errors = batchErrors.value;
     const { created, confirming } = await tasks.downloadShares(
-      share, targets, (error, file) => handleDownloadError(error, share, file.name),
+      share, targets, (error, file) => {
+        if (isCredentialExpiredError(error)) return handleDownloadError(error, share, file.name);
+        errors.push(`${file.name}：${(error as Error).message || '下载失败'}`);
+        return false;
+      },
       selectedDestination?.id,
     );
     message.info(`已创建 ${created}/${targets.length} 个下载任务${confirming ? `，${confirming} 个待确认` : ''}`);
@@ -194,6 +202,7 @@ function clearAll() {
   parseVersion++;
   parsing.value = false;
   shareText.value = '';
+  batchErrors.value = [];
   parseErrors.value = [];
   destination.value = null;
   parsed.value = [];
@@ -299,6 +308,11 @@ function clearAll() {
         </n-space>
       </div>
 
+      <n-alert v-if="batchErrors.length" type="error" :title="`批量下载失败 ${batchErrors.length} 项`">
+        <div class="parse-errors" tabindex="0">
+          <div v-for="(error, index) in batchErrors" :key="index">{{ error }}</div>
+        </div>
+      </n-alert>
       <div v-if="folderLoading" class="loading-box">
         <n-spin size="small" />
       </div>
@@ -474,6 +488,10 @@ function clearAll() {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 500;
+}
+.file-cell:focus-visible .file-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .muted {
   color: var(--zinc-500);

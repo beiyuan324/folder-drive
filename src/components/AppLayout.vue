@@ -424,6 +424,10 @@ onUnmounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.search-item:focus-visible .search-item-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .sidebar-scrim {
   display: none;
 }
