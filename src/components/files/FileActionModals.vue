@@ -5,7 +5,7 @@ import type { MoveTreeOption } from '@/types';
 
 const props = defineProps<{
   showNewDir: boolean;
-  creatingDir: boolean;
+  submitting: boolean;
   showRename: boolean;
   renameInitial: string;
   showMove: boolean;
@@ -58,7 +58,7 @@ watch(
   >
     <n-input
       v-model:value="newDirName"
-      :readonly="creatingDir"
+      :readonly="submitting"
       placeholder="输入目录名"
       autofocus
       @keydown.enter="emit('createDir', newDirName)"
@@ -66,7 +66,7 @@ watch(
     <template #footer>
       <n-space justify="end">
         <n-button @click="emit('update:showNewDir', false)">取消</n-button>
-        <n-button type="primary" :loading="creatingDir" @click="emit('createDir', newDirName)">创建</n-button>
+        <n-button type="primary" :loading="submitting" @click="emit('createDir', newDirName)">创建</n-button>
       </n-space>
     </template>
   </n-modal>
@@ -81,13 +81,14 @@ watch(
   >
     <n-input
       v-model:value="renameValue"
+      :readonly="submitting"
       placeholder="新名称"
       @keydown.enter="emit('rename', renameValue)"
     />
     <template #footer>
       <n-space justify="end">
         <n-button @click="emit('update:showRename', false)">取消</n-button>
-        <n-button type="primary" @click="emit('rename', renameValue)">确定</n-button>
+        <n-button type="primary" :loading="submitting" @click="emit('rename', renameValue)">确定</n-button>
       </n-space>
     </template>
   </n-modal>
@@ -102,6 +103,7 @@ watch(
   >
     <n-tree-select
       v-model:value="moveParent"
+      :disabled="submitting"
       :options="treeOptions"
       key-field="key"
       label-field="label"
@@ -113,7 +115,7 @@ watch(
     <template #footer>
       <n-space justify="end">
         <n-button @click="emit('update:showMove', false)">取消</n-button>
-        <n-button type="primary" @click="emit('move', moveParent)">移动</n-button>
+        <n-button type="primary" :loading="submitting" @click="emit('move', moveParent)">移动</n-button>
       </n-space>
     </template>
   </n-modal>

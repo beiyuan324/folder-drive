@@ -90,12 +90,12 @@ watch(
   },
 );
 
-const fileActionOptions = [
+const fileActionOptions = computed(() => [
   { label: '打开所在目录', key: 'reveal' },
-  { label: '重命名', key: 'rename' },
-  { label: '移动', key: 'move' },
+  { label: '重命名', key: 'rename', disabled: submitting.value },
+  { label: '移动', key: 'move', disabled: submitting.value },
   { label: '删除', key: 'delete' },
-];
+]);
 
 function selectNode(node: FileNode) {
   selectedId.value = node.id;
@@ -108,7 +108,7 @@ function goRoot() {
 
 // 新建目录、重命名与移动
 const showNewDir = ref(false);
-const creatingDir = ref(false);
+const submitting = ref(false);
 const showRename = ref(false);
 const renameTarget = ref<FileNode | null>(null);
 const showMove = ref(false);
@@ -116,17 +116,17 @@ const moveTarget = ref<FileNode | null>(null);
 const treeOptions = ref<MoveTreeOption[]>([]);
 
 async function confirmNewDir(rawName: string) {
-  if (creatingDir.value) return;
+  if (submitting.value) return;
   const name = rawName.trim();
   if (!name) return message.warning('请输入目录名');
-  creatingDir.value = true;
+  submitting.value = true;
   try {
     await files.createDir(name);
     showNewDir.value = false;
   } catch (e) {
     message.error(getErrorMessage(e, '新建目录失败'));
   } finally {
-    creatingDir.value = false;
+    submitting.value = false;
   }
 }
 
@@ -138,12 +138,15 @@ function openRename(node: FileNode) {
 async function confirmRename(rawName: string) {
   const name = rawName.trim();
   if (!name) return message.warning('请输入新名称');
-  if (!renameTarget.value) return;
+  if (submitting.value || !renameTarget.value) return;
+  submitting.value = true;
   try {
     await files.rename(renameTarget.value.id, name);
     showRename.value = false;
   } catch (e) {
     message.error(getErrorMessage(e, '重命名失败'));
+  } finally {
+    submitting.value = false;
   }
 }
 
@@ -159,12 +162,15 @@ async function openMove(node: FileNode) {
 }
 
 async function confirmMove(parentId: number | null) {
-  if (!moveTarget.value) return;
+  if (submitting.value || !moveTarget.value) return;
+  submitting.value = true;
   try {
     await files.move(moveTarget.value.id, parentId);
     showMove.value = false;
   } catch (e) {
     message.error(getErrorMessage(e, '移动失败'));
+  } finally {
+    submitting.value = false;
   }
 }
 
@@ -329,7 +335,7 @@ onDeactivated(() => {
               circle
               size="small"
               aria-label="新建目录"
-              :disabled="files.loading || creatingDir"
+              :disabled="files.loading || submitting"
               @click="showNewDir = true"
             >
               <template #icon><n-icon :component="FolderPlusIcon" /></template>
@@ -443,7 +449,7 @@ onDeactivated(() => {
     />
     <file-action-modals
       v-model:show-new-dir="showNewDir"
-      :creating-dir="creatingDir"
+      :submitting="submitting"
       v-model:show-rename="showRename"
       v-model:show-move="showMove"
       :rename-initial="renameTarget?.name || ''"
@@ -604,7 +610,7 @@ onDeactivated(() => {
   position: absolute;
   inset: 0;
   z-index: 1;
-  background: color-mix(in srgb, var(--accent) 12%, rgba(0, 0, 0, 0.45));
+  background: color-mix(in srgb, var(--accent) 12%, rgba(0, 0, 0, 0.68));
   backdrop-filter: blur(4px);
   border: 2px dashed var(--accent);
   color: #ffffff;

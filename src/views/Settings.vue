@@ -145,7 +145,7 @@ onActivated(refreshAll);
   <div class="settings-page">
     <div class="page-head">
       <h1 class="page-title">设置</h1>
-      <n-button size="small" secondary :disabled="loading" @click="refreshAll(); credentials?.refresh()">
+      <n-button size="small" secondary :loading="loading" @click="refreshAll(); credentials?.refresh()">
         <template #icon><n-icon :component="RefreshIcon" /></template>
         刷新状态
       </n-button>
