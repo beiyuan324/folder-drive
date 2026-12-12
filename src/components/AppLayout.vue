@@ -37,6 +37,16 @@ useTaskNotifications();
 const searchInputRef = ref<InputInst | null>(null);
 const searchOpen = ref(false);
 const themeOpen = ref(false);
+const focusHint = ref<{ label: string; x: number; y: number } | null>(null);
+
+function showFocusHint(event: FocusEvent) {
+  const button = event.target;
+  if (!(button instanceof HTMLButtonElement) || !button.matches(':focus-visible') || button.textContent?.trim()) return;
+  const label = button.getAttribute('aria-label');
+  if (!label || button.matches(':hover')) return;
+  const rect = button.getBoundingClientRect();
+  focusHint.value = { label, x: rect.left + rect.width / 2, y: rect.bottom };
+}
 const sidebarOpen = ref(false);
 const sidebarToggle = ref<InstanceType<typeof NButton> | null>(null);
 const brand = ref<HTMLButtonElement | null>(null);
@@ -106,7 +116,18 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="app-shell">
+  <div
+    class="app-shell"
+    @focusin="showFocusHint"
+    @focusout="focusHint = null"
+    @keydown="focusHint = null"
+    @pointerdown="focusHint = null"
+    @pointermove="focusHint = null"
+    @scroll.capture="focusHint = null"
+  >
+    <n-tooltip v-if="focusHint" trigger="manual" placement="bottom" :show="true" :x="focusHint.x" :y="focusHint.y">
+      {{ focusHint.label }}
+    </n-tooltip>
     <button
       v-if="sidebarOpen"
       class="sidebar-scrim"
