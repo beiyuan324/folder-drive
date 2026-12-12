@@ -257,6 +257,7 @@ function clearAll() {
             v-if="selectedFids.size > 0"
             size="small"
             type="primary"
+            :disabled="folderLoading || batchBusy === 'all'"
             :loading="batchBusy === 'selected'"
             @click="downloadSelected"
           >
@@ -265,7 +266,13 @@ function clearAll() {
             ></template>
             下载所选 ({{ selectedFids.size }})
           </n-button>
-          <n-button size="small" secondary :loading="batchBusy === 'all'" @click="downloadAll">
+          <n-button
+            size="small"
+            secondary
+            :disabled="folderLoading || batchBusy === 'selected'"
+            :loading="batchBusy === 'all'"
+            @click="downloadAll"
+          >
             <template #icon
               ><n-icon><download-icon /></n-icon
             ></template>

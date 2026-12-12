@@ -1,5 +1,5 @@
 ﻿<script setup lang="ts">
-import { computed, onActivated, ref, watch } from 'vue';
+import { computed, nextTick, onActivated, ref, watch } from 'vue';
 import { NAlert, NButton, NDropdown, NIcon, NSpin, NTooltip, useDialog, useMessage } from 'naive-ui';
 import {
   PhArrowClockwise as RefreshIcon,
@@ -59,6 +59,24 @@ watch(
     category.value = 'all';
   },
 );
+const filePage = ref<HTMLElement | null>(null);
+watch(() => files.searchTarget, async (target) => {
+  if (!target) return;
+  files.searchTarget = null;
+  category.value = 'all';
+  selectedId.value = target.is_dir ? null : target.id;
+  await nextTick();
+  if (target.is_dir) {
+    filePage.value?.scrollIntoView();
+    return;
+  }
+  const match = filePage.value?.querySelector<HTMLElement>('.row-selected, .grid-item.selected');
+  if (match) match.focus();
+  else {
+    selectedId.value = null;
+    message.warning('当前目录中已找不到该文件');
+  }
+});
 watch(
   () => files.items,
   (items) => {
@@ -224,6 +242,7 @@ onActivated(() => files.refresh());
 
 <template>
   <div
+    ref="filePage"
     class="file-page"
     @dragenter.prevent="dragDepth++"
     @dragover.prevent

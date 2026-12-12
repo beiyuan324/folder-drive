@@ -14,6 +14,7 @@ export const useFilesStore = defineStore('files', () => {
   const showUpload = ref(false);
   const searchQuery = ref('');
   const searchResults = ref<FileNode[]>([]);
+  const searchTarget = ref<FileNode | null>(null);
   const searching = ref(false);
   const searchError = ref('');
   let directoryVersion = 0;
@@ -43,7 +44,9 @@ export const useFilesStore = defineStore('files', () => {
 
   async function openSearchResult(node: FileNode) {
     searchQuery.value = '';
-    await enterDir(node.is_dir ? node.id : node.parent_id);
+    const parent = node.is_dir ? node.id : node.parent_id;
+    await enterDir(parent);
+    if (!error.value && !loading.value && currentDir.value === parent) searchTarget.value = node;
   }
 
   async function refresh() {
@@ -103,7 +106,7 @@ export const useFilesStore = defineStore('files', () => {
 
   return {
     currentDir, items, breadcrumbs, loading, error, uploading,
-    showUpload, searchQuery, searchResults, searching, searchError,
+    showUpload, searchQuery, searchResults, searching, searchError, searchTarget,
     refresh, enterDir, createDir, upload, rename, move, remove, openSearchResult,
   };
 });

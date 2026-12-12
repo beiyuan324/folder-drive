@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { onDeactivated, ref, watch } from 'vue';
 import { NBreadcrumb, NBreadcrumbItem, NButton, NIcon, NPopover, NSpin } from 'naive-ui';
 import { PhFolderSimple as FolderIcon } from '@phosphor-icons/vue';
 import { api } from '@/api';
@@ -41,6 +41,10 @@ function toggle(open: boolean) {
   else request++;
 }
 
+onDeactivated(() => {
+  if (show.value) toggle(false);
+});
+
 watch(() => props.disabled, (disabled) => {
   if (disabled && show.value) toggle(false);
 });
@@ -63,7 +67,7 @@ function selectCurrent() {
       </n-button>
     </template>
 
-    <div ref="browser" class="directory-browser" tabindex="-1" role="group" aria-label="选择下载目录">
+    <div ref="browser" class="directory-browser" tabindex="-1" role="dialog" aria-modal="true" aria-label="选择下载目录">
       <n-breadcrumb>
         <n-breadcrumb-item>
           <n-button v-if="breadcrumbs.length" text @click="browse([])">{{ rootLabel }}</n-button>

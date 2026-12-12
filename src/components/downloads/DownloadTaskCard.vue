@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Component } from 'vue';
-import { NButton, NIcon, NProgress, NTag, NTooltip } from 'naive-ui';
+import { NButton, NIcon, NProgress, NSpin, NTag, NTooltip } from 'naive-ui';
 import {
   PhArrowDown as ArrowDownIcon,
   PhCheckCircle as CheckIcon,
@@ -98,7 +98,10 @@ function iconColor(status: TaskStatus): string | undefined {
       </div>
 
       <!-- 进度条与数值 -->
-      <template v-if="task.status !== 'done'">
+      <div v-if="task.status === 'running' && !getTaskTotalBytes(task)" class="task-sub">
+        <n-spin :size="14" /> 总大小未知
+      </div>
+      <template v-else-if="task.status !== 'done'">
         <div class="progress-info-row">
           <span class="progress-pct tabular-nums">{{ task.progress.toFixed(1) }}%</span>
           <span v-if="getTaskTotalBytes(task) > 0" class="progress-bytes tabular-nums">
