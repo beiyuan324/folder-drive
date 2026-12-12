@@ -50,13 +50,17 @@ function goToSettings() {
 
 const filterTabs = ref<HTMLElement | null>(null);
 
+function focusCurrentFilter() {
+  filterTabs.value?.querySelector<HTMLElement>('.active')?.focus();
+}
+
 function clearCompleted() {
   const list = doneTasks.value;
   if (!list.length) return;
   dialog.warning({
     title: '清空已完成记录',
     onAfterLeave: () => {
-      if (!doneTasks.value.length) filterTabs.value?.querySelector<HTMLElement>('.active')?.focus();
+      if (!doneTasks.value.length) focusCurrentFilter();
     },
     content: `将从列表中清除 ${list.length} 个已完成的任务记录（文件依然保留在网盘中）。确定继续？`,
     positiveText: '清空',
@@ -133,6 +137,9 @@ function confirmDelete(t: TaskItem) {
   const done = t.status === 'done';
   dialog.warning({
     title: '删除任务',
+    onAfterLeave: () => {
+      if (!filteredTasks.value.some((task) => task.id === t.id)) focusCurrentFilter();
+    },
     content: done
       ? '任务已完成，文件已登记到网盘。删除任务记录？'
       : '删除任务将停止下载（已下载部分保留在临时目录）。',

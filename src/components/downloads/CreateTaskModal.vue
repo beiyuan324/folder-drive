@@ -101,7 +101,7 @@ function submitForm() {
     </template>
 
     <template v-else>
-      <label class="torrent-picker" :class="{ active: torrentFile }">
+      <label class="torrent-picker" :class="{ active: torrentFile, disabled: creating }">
         <input
           type="file"
           :disabled="creating"
@@ -174,8 +174,12 @@ function submitForm() {
   cursor: pointer;
   transition: all 0.15s ease;
 }
-.torrent-picker:hover,
-.torrent-picker.active {
+.torrent-picker.disabled,
+.torrent-input:disabled {
+  cursor: not-allowed;
+}
+.torrent-picker:not(.disabled):hover,
+.torrent-picker.active:not(.disabled) {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 5%, var(--zinc-100));
   color: var(--accent);
