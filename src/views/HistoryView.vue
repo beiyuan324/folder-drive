@@ -32,6 +32,7 @@ const history = ref<TaskItem[]>([]);
 const loading = ref(false);
 const loadError = ref('');
 const searchQuery = ref('');
+const searchInput = ref<InstanceType<typeof NInput> | null>(null);
 
 const statusMeta = TASK_STATUS_META;
 const fmtTime = formatDateTime;
@@ -78,6 +79,9 @@ async function copyLink(t: TaskItem) {
 function clearAll() {
   dialog.warning({
     title: '清空历史确认',
+    onAfterLeave: () => {
+      if (!history.value.length) searchInput.value?.focus();
+    },
     content: '确定清空全部历史记录吗？此操作不可恢复。',
     positiveText: '清空',
     negativeText: '取消',
@@ -104,6 +108,7 @@ function clearAll() {
     <div class="panel">
       <div class="panel-toolbar">
         <n-input
+          ref="searchInput"
           v-model:value="searchQuery"
           placeholder="搜索文件名或来源"
           :input-props="{ 'aria-label': '搜索历史记录' }"

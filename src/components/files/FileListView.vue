@@ -109,7 +109,7 @@ const emit = defineEmits<{
 .list-table {
   --n-th-color: transparent;
 }
-.list-table tr {
+.list-table tbody tr {
   cursor: pointer;
   transition: background 0.1s ease;
 }

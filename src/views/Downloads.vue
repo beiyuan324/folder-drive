@@ -48,11 +48,16 @@ function goToSettings() {
   router.push('/settings');
 }
 
+const filterTabs = ref<HTMLElement | null>(null);
+
 function clearCompleted() {
   const list = doneTasks.value;
   if (!list.length) return;
   dialog.warning({
     title: '清空已完成记录',
+    onAfterLeave: () => {
+      if (!doneTasks.value.length) filterTabs.value?.querySelector<HTMLElement>('.active')?.focus();
+    },
     content: `将从列表中清除 ${list.length} 个已完成的任务记录（文件依然保留在网盘中）。确定继续？`,
     positiveText: '清空',
     negativeText: '取消',
@@ -170,7 +175,7 @@ onDeactivated(() => { showNew.value = false; });
 
     <!-- 任务过滤分段栏与快捷操作 -->
     <div class="filter-bar">
-      <div class="filter-tabs" role="group" aria-label="下载状态">
+      <div ref="filterTabs" class="filter-tabs" role="group" aria-label="下载状态">
         <button
           class="filter-tab"
           :class="{ active: currentTab === 'all' }"

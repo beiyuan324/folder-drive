@@ -202,7 +202,7 @@ onUnmounted(() => {
                   :key="result.id"
                   class="search-item"
                   :title="result.name"
-                  @click="files.openSearchResult(result)"
+                  @click="searchInputRef?.focus(); files.openSearchResult(result)"
                 >
                   <n-icon :component="result.is_dir ? PhFolderSimple : PhFile" :size="18" /><span
                     class="search-item-name"
