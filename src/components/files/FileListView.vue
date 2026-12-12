@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onDeactivated, ref } from 'vue';
 import {
   NButton,
   NDropdown,
@@ -17,6 +18,9 @@ import {
 import FileIcon from '@/components/FileIcon.vue';
 import { formatLocaleDateTime, formatSize } from '@/utils/format';
 import type { FileNode } from '@/types';
+
+const menuId = ref<number | null>(null);
+onDeactivated(() => { menuId.value = null; });
 
 defineProps<{
   items: FileNode[];
@@ -89,9 +93,11 @@ const emit = defineEmits<{
             <n-dropdown
               trigger="click"
               :options="actionOptions"
+              :show="menuId === node.id"
+              @update:show="(open) => menuId = open ? node.id : null"
               @select="(key: string) => emit('action', key, node)"
             >
-              <n-button size="tiny" quaternary circle aria-label="更多操作" @click.stop>
+              <n-button size="tiny" quaternary circle aria-label="更多操作" @keydown.tab="menuId = null" @click.stop>
                 <template #icon><n-icon :component="MoreIcon" /></template>
               </n-button>
             </n-dropdown>

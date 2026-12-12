@@ -36,6 +36,7 @@ const message = useMessage();
 useTaskNotifications();
 const searchInputRef = ref<InputInst | null>(null);
 const searchOpen = ref(false);
+const themeOpen = ref(false);
 const sidebarOpen = ref(false);
 const sidebarToggle = ref<InstanceType<typeof NButton> | null>(null);
 const brand = ref<HTMLButtonElement | null>(null);
@@ -214,12 +215,13 @@ onUnmounted(() => {
           </div>
           <n-dropdown
             trigger="click"
+            v-model:show="themeOpen"
             :options="themeOptions"
             @select="(key) => settings.applyTheme(key as ThemeMode)"
           >
             <n-tooltip
               ><template #trigger
-                ><n-button quaternary circle aria-label="切换外观"
+                ><n-button quaternary circle aria-label="切换外观" @keydown.tab="themeOpen = false"
                   ><template #icon
                     ><n-icon
                       :component="

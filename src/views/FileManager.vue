@@ -44,6 +44,7 @@ const category = ref<FileCategory>('all');
 const sortBy = ref<FileSortBy>('name');
 const categories = FILE_CATEGORIES;
 const sortOptions = [...FILE_SORT_OPTIONS];
+const sortOpen = ref(false);
 const visibleItems = computed(() => filterAndSortFiles(files.items, category.value, sortBy.value));
 const currentTitle = computed(() => files.breadcrumbs.at(-1)?.name || '我的文件');
 const totalSize = computed(() =>
@@ -150,14 +151,17 @@ async function confirmRename(rawName: string) {
   }
 }
 
+let dialogRequest = 0;
 async function openMove(node: FileNode) {
-  moveTarget.value = node;
+  const request = ++dialogRequest;
   try {
     const tree = await api.tree();
+    if (request !== dialogRequest) return;
+    moveTarget.value = node;
     treeOptions.value = pruneMoveTree(tree, node.id);
     showMove.value = true;
   } catch (e) {
-    message.error(getErrorMessage(e, '加载目录树失败'));
+    if (request === dialogRequest) message.error(getErrorMessage(e, '加载目录树失败'));
   }
 }
 
@@ -201,11 +205,14 @@ const previewNode = ref<FileNode | null>(null);
 const previewUrl = ref('');
 
 async function openPreview(node: FileNode) {
+  const request = ++dialogRequest;
   try {
-    previewUrl.value = await api.downloadUrl(node.id, true);
+    const url = await api.downloadUrl(node.id, true);
+    if (request !== dialogRequest) return;
+    previewUrl.value = url;
     previewNode.value = node;
   } catch (e) {
-    message.error(getErrorMessage(e, '加载预览失败'));
+    if (request === dialogRequest) message.error(getErrorMessage(e, '加载预览失败'));
   }
 }
 
@@ -257,6 +264,8 @@ function onDrop(e: DragEvent) {
 
 onActivated(() => files.refresh());
 onDeactivated(() => {
+  dialogRequest++;
+  sortOpen.value = false;
   files.showUpload = false;
   showNewDir.value = false;
   showRename.value = false;
@@ -348,13 +357,14 @@ onDeactivated(() => {
         </n-tooltip>
         <n-dropdown
           trigger="click"
+          v-model:show="sortOpen"
           :options="sortOptions"
           :value="sortBy"
           @select="(key: string) => (sortBy = key as FileSortBy)"
         >
           <n-tooltip>
             <template #trigger>
-              <n-button quaternary size="small" aria-label="排序">
+              <n-button quaternary size="small" aria-label="排序" @keydown.tab="sortOpen = false">
                 <template #icon><n-icon :component="SortIcon" /></template>
                 <span class="sort-label">{{
                   sortOptions.find((option) => option.key === sortBy)?.label

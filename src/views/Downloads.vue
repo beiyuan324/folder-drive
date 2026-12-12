@@ -126,8 +126,13 @@ async function createTask(payload: {
 
 async function togglePause(t: TaskItem) {
   try {
-    if (t.status === 'running' || t.status === 'queued') await tasks.pause(t.id);
-    else if (t.status === 'paused') await tasks.resume(t.id);
+    if (isTaskActive(t)) {
+      const trigger = document.activeElement;
+      await tasks.pause(t.id);
+      if (currentTab.value === 'running' && !trigger?.isConnected && document.activeElement === document.body) {
+        focusCurrentFilter();
+      }
+    } else if (t.status === 'paused') await tasks.resume(t.id);
   } catch (e) {
     message.error(getErrorMessage(e, '操作失败'));
   }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onDeactivated, ref } from 'vue';
 import { NButton, NDropdown, NEmpty, NIcon, NTooltip, type DropdownOption } from 'naive-ui';
 import {
   PhDotsThreeVertical as MoreIcon,
@@ -9,6 +10,9 @@ import {
 import FileThumbnail from '@/components/FileThumbnail.vue';
 import { formatSize } from '@/utils/format';
 import type { FileNode } from '@/types';
+
+const menuId = ref<number | null>(null);
+onDeactivated(() => { menuId.value = null; });
 
 defineProps<{
   items: FileNode[];
@@ -71,9 +75,11 @@ const emit = defineEmits<{
         <n-dropdown
           trigger="click"
           :options="actionOptions"
+          :show="menuId === node.id"
+          @update:show="(open) => menuId = open ? node.id : null"
           @select="(key: string) => emit('action', key, node)"
         >
-          <n-button quaternary circle size="tiny" class="grid-action-btn" aria-label="更多操作">
+          <n-button quaternary circle size="tiny" class="grid-action-btn" aria-label="更多操作" @keydown.tab="menuId = null">
             <template #icon><n-icon :component="MoreIcon" size="14" /></template>
           </n-button>
         </n-dropdown>
