@@ -62,7 +62,7 @@ function iconColor(status: TaskStatus): string | undefined {
       />
     </div>
     <div class="task-main">
-      <div class="task-name" :title="task.source_url || `任务 #${task.id}`">
+      <div class="task-name" :title="getTaskTitle(task)">
         {{ getTaskTitle(task) }}
       </div>
 

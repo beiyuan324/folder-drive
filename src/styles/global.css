@@ -102,7 +102,7 @@ button {
 }
 button:focus-visible,
 [tabindex]:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline: 3px solid var(--accent);
   outline-offset: 3px;
 }
 ::selection {
@@ -142,6 +142,20 @@ button:focus-visible,
   display: flex;
   justify-content: center;
   padding: 32px 0;
+}
+.compact-meta {
+  display: none;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--zinc-600);
+}
+.n-message-wrapper .n-message {
+  max-width: min(var(--n-max-width), calc(100vw - 32px));
+}
+.n-message__content {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .n-modal.n-card {
   max-width: calc(100vw - 32px) !important;

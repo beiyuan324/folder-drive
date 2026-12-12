@@ -13,7 +13,7 @@ const emit = defineEmits<{
   upload: [files: File[]];
 }>();
 
-const dragOver = ref(false);
+const dragDepth = ref(0);
 const fileInputRef = ref<HTMLInputElement | null>(null);
 
 function triggerFileInput() {
@@ -21,7 +21,7 @@ function triggerFileInput() {
 }
 
 function onDrop(e: DragEvent) {
-  dragOver.value = false;
+  dragDepth.value = 0;
   const list = e.dataTransfer?.files;
   if (list && list.length) emit('upload', Array.from(list));
 }
@@ -52,10 +52,10 @@ function onFileChange(e: Event) {
     <button
       type="button"
       class="upload-dropzone"
-      :class="{ dragging: dragOver }"
-      @dragenter.prevent="dragOver = true"
-      @dragover.prevent="dragOver = true"
-      @dragleave.prevent="dragOver = false"
+      :class="{ dragging: dragDepth > 0 }"
+      @dragenter.prevent="dragDepth++"
+      @dragover.prevent
+      @dragleave.prevent="dragDepth--"
       @drop.prevent="onDrop"
       @click="triggerFileInput"
     >

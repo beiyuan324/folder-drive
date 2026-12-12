@@ -322,6 +322,7 @@ function clearAll() {
                 />
                 <span class="file-name" :title="f.name">{{ f.name }}</span>
               </button>
+              <small v-if="f.file" class="compact-meta">{{ formatSize(f.size) }}</small>
             </td>
             <td class="muted tabular-nums" style="text-align: right">
               {{ f.file ? formatSize(f.size) : '—' }}
@@ -450,6 +451,10 @@ function clearAll() {
   padding: 8px 12px;
 }
 @media (max-width: 680px) {
+  .compact-meta {
+    display: block;
+    margin-left: 27px;
+  }
   .uc-table :deep(th:first-child) {
     width: 32px !important;
   }

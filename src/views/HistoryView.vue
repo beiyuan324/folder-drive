@@ -30,6 +30,7 @@ const { copiedKey: copiedId, copy } = useClipboard();
 
 const history = ref<TaskItem[]>([]);
 const loading = ref(false);
+const loadError = ref('');
 const searchQuery = ref('');
 
 const statusMeta = TASK_STATUS_META;
@@ -48,10 +49,11 @@ const filteredHistory = computed(() => {
 
 async function load() {
   loading.value = true;
+  loadError.value = '';
   try {
     history.value = await api.history();
   } catch (e) {
-    message.error(getErrorMessage(e));
+    loadError.value = getErrorMessage(e, '历史记录读取失败');
   } finally {
     loading.value = false;
   }
@@ -111,13 +113,16 @@ function clearAll() {
         >
           <template #prefix><n-icon :component="SearchIcon" /></template>
         </n-input>
-        <n-button size="small" type="error" secondary :disabled="!history.length" @click="clearAll">
+        <n-button size="small" type="error" secondary :disabled="loading || !!loadError || !history.length" @click="clearAll">
           <template #icon><n-icon :component="TrashIcon" /></template>
           清空历史
         </n-button>
       </div>
 
       <div v-if="loading" class="loading-box"><n-spin size="small" /></div>
+      <n-empty v-else-if="loadError" :description="loadError" class="empty-box history-error">
+        <template #extra><n-button size="small" @click="load">重试</n-button></template>
+      </n-empty>
       <n-empty v-else-if="!history.length" description="暂无历史记录" class="empty-box" />
       <n-empty
         v-else-if="!filteredHistory.length"
@@ -142,6 +147,7 @@ function clearAll() {
                 <file-icon :name="fileName(t)" :is-dir="false" mime="" :size="18" />
                 <span class="name" :title="fileName(t)">{{ fileName(t) }}</span>
               </div>
+              <small class="compact-meta">{{ getTaskSourceLabel(t.source) }} · {{ fmtTime(t.finished_at || t.updated_at) }}</small>
             </td>
             <td>
               <span class="source-tag">{{ getTaskSourceLabel(t.source) }}</span>
@@ -239,7 +245,13 @@ function clearAll() {
   font-size: 11.5px;
   color: var(--danger);
 }
+.history-error {
+  overflow-wrap: anywhere;
+}
 @media (max-width: 900px) {
+  .compact-meta {
+    display: block;
+  }
   .history-table :deep(th:nth-child(2)),
   .history-table :deep(td:nth-child(2)),
   .history-table :deep(th:nth-child(4)),

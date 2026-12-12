@@ -6,6 +6,7 @@ import type { DriveFile, DriveShare, TaskItem } from '@/types';
 export const useTasksStore = defineStore('tasks', () => {
   const tasks = ref<TaskItem[]>([]);
   const loading = ref(false);
+  const loadFailed = ref(false);
   const pollTimer = ref<number | null>(null);
   let refreshPromise: Promise<void> | null = null;
   let mutationVersion = 0;
@@ -37,7 +38,7 @@ export const useTasksStore = defineStore('tasks', () => {
   function refresh(): Promise<void> {
     if (refreshPromise) return refreshPromise;
     refreshPromise = (async () => {
-      loading.value = !initialized;
+      loading.value = !initialized && !loadFailed.value;
       try {
         let version: number;
         do {
@@ -47,8 +48,11 @@ export const useTasksStore = defineStore('tasks', () => {
             if (version === mutationVersion) {
               applyTasks(next);
               initialized = true;
+              loadFailed.value = false;
             }
-          } catch { /* 后端暂不可达，保留上次快照 */ }
+          } catch {
+            if (version === mutationVersion) loadFailed.value = true;
+          }
         } while (version !== mutationVersion);
       } finally {
         loading.value = false;
@@ -177,7 +181,7 @@ export const useTasksStore = defineStore('tasks', () => {
   }
 
   return {
-    tasks, loading, refresh, create, pause, resume, remove,
+    tasks, loading, loadFailed, refresh, create, pause, resume, remove,
     downloadShare, downloadShares, redownload, clearHistory, startPolling, stopPolling,
   };
 });

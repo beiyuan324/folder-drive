@@ -58,6 +58,7 @@ const emit = defineEmits<{
         </td>
         <td class="cell-name" @click.stop="emit('open', node)">
           <span class="file-name-text" :title="node.name">{{ node.name }}</span>
+          <small class="compact-meta">{{ formatLocaleDateTime(node.updated_at) }}</small>
         </td>
         <td class="cell-size tabular-nums">{{ node.is_dir ? '—' : formatSize(node.size) }}</td>
         <td class="cell-muted tabular-nums">
@@ -158,6 +159,9 @@ const emit = defineEmits<{
   text-align: right;
 }
 @media (max-width: 800px) {
+  .compact-meta {
+    display: block;
+  }
   .list-table th:nth-child(4),
   .list-table td:nth-child(4) {
     display: none;

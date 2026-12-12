@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onActivated, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { NButton, NEmpty, NIcon, NSpin, useDialog, useMessage } from 'naive-ui';
+import { NAlert, NButton, NEmpty, NIcon, NSpin, useDialog, useMessage } from 'naive-ui';
 import {
   PhArrowDown as ArrowDownIcon,
   PhPlus as PlusIcon,
@@ -211,8 +211,12 @@ onActivated(requestNotifyPermission);
       </div>
     </div>
 
-    <n-spin :show="tasks.loading">
-      <div v-if="filteredTasks.length === 0" class="empty-box">
+    <n-alert v-if="tasks.loadFailed" type="warning">
+      下载任务读取失败，正在自动重试。{{ tasks.tasks.length ? '当前显示上次读取的记录。' : '' }}
+    </n-alert>
+    <div v-if="tasks.loading" class="loading-box"><n-spin size="small" /></div>
+    <template v-else>
+      <div v-if="!tasks.loadFailed && filteredTasks.length === 0" class="empty-box">
         <n-empty
           :description="
             currentTab === 'all'
@@ -238,7 +242,7 @@ onActivated(requestNotifyPermission);
           @go-settings="goToSettings"
         />
       </div>
-    </n-spin>
+    </template>
 
     <create-task-modal v-model:show="showNew" :creating="creating" @submit="createTask" />
   </div>

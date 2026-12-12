@@ -63,6 +63,13 @@ function themeOverrides(
 }
 
 export const lightOverrides = themeOverrides(light, light.surface, light.divider);
+lightOverrides.Tag = {
+  ...controls.Tag,
+  textColorInfo: '#005AB8',
+  textColorWarning: '#845500',
+  textColorSuccess: '#186A30',
+  textColorError: '#B42329',
+};
 export const darkOverrides = themeOverrides(dark, dark.sidebar, dark.border);
 
 export { darkTheme, zhCN, dateZhCN };

@@ -199,7 +199,7 @@ function handleFileAction(key: string, node: FileNode) {
 }
 
 // 统一上传逻辑（页面拖拽 / 弹窗拖拽 / 文件选择共用）
-const dragOver = ref(false);
+const dragDepth = ref(0);
 
 async function handleUpload(selected: File[], closeModal = false) {
   if (!selected.length) return;
@@ -213,7 +213,7 @@ async function handleUpload(selected: File[], closeModal = false) {
 }
 
 function onDrop(e: DragEvent) {
-  dragOver.value = false;
+  dragDepth.value = 0;
   const list = e.dataTransfer?.files;
   if (list && list.length) void handleUpload(Array.from(list));
 }
@@ -224,9 +224,9 @@ onActivated(() => files.refresh());
 <template>
   <div
     class="file-page"
-    @dragenter.prevent="dragOver = true"
+    @dragenter.prevent="dragDepth++"
     @dragover.prevent
-    @dragleave.prevent="dragOver = false"
+    @dragleave.prevent="dragDepth--"
     @drop.prevent="onDrop"
   >
     <div class="page-head">
@@ -350,7 +350,7 @@ onActivated(() => files.refresh());
     </div>
 
     <!-- 拖拽上传全屏遮罩 -->
-    <div v-if="dragOver" class="drop-mask">
+    <div v-if="dragDepth > 0" class="drop-mask">
       <n-icon :component="CloudArrowUpIcon" size="48" />
       <p class="drop-mask-title">松开立即上传到当前目录</p>
     </div>
