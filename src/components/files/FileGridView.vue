@@ -168,14 +168,11 @@ const emit = defineEmits<{
     grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
     gap: 12px 6px;
   }
-  .grid-actions {
-    opacity: 1;
-  }
-  .grid-actions > .n-tooltip {
-    display: none;
-  }
 }
-@media (hover: none) {
+@media (max-width: 680px), (hover: none) {
+  .grid-item {
+    padding-top: 32px;
+  }
   .grid-actions {
     opacity: 1;
   }

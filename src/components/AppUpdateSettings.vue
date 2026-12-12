@@ -61,7 +61,7 @@ function install() {
       <n-button v-if="updates.update && updates.phase !== 'downloaded' && updates.phase !== 'installing'"
         size="small" type="primary" :loading="updates.phase === 'downloading'"
         :disabled="!updates.canInstall || updates.busy" @click="updates.promptForDownload">
-        {{ updates.error ? '重试下载' : '下载更新' }}
+        下载更新
       </n-button>
       <n-button v-if="updates.phase === 'downloaded' || updates.phase === 'installing'" size="small" type="primary"
         :loading="updates.phase === 'installing'" :disabled="!updates.canInstall || updates.busy" @click="install">安装并重启</n-button>

@@ -156,7 +156,7 @@ function clearAll() {
               <n-tag size="small" :type="statusMeta[t.status]?.tagType || 'default'" :bordered="false">
                 {{ statusMeta[t.status]?.label || t.status }}
               </n-tag>
-              <div v-if="t.error" class="err muted" :title="t.error">{{ t.error }}</div>
+              <div v-if="t.error" class="err muted">{{ t.error }}</div>
               <div v-else-if="t.metadata?.destinationMissing" class="muted">{{ DESTINATION_MISSING_NOTICE }}</div>
             </td>
             <td class="muted tabular-nums" style="text-align: right">
@@ -238,10 +238,7 @@ function clearAll() {
 }
 .err {
   margin-top: 2px;
-  max-width: 160px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-size: 11.5px;
   color: var(--danger);
 }

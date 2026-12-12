@@ -101,11 +101,15 @@ function showFolderError(e: unknown) {
   message.error((e as Error).message);
 }
 
+const resultsHeader = ref<HTMLElement | null>(null);
+
 async function enterFolder(file: DriveFile) {
+  resultsHeader.value?.focus();
   await openChild(file)?.catch(showFolderError);
 }
 
 async function goCrumb(idx: number) {
+  resultsHeader.value?.focus();
   await openCrumb(idx)?.catch(showFolderError);
 }
 
@@ -244,7 +248,7 @@ function clearAll() {
     </div>
 
     <div v-if="active" class="panel">
-      <div class="results-header">
+      <div ref="resultsHeader" class="results-header" tabindex="-1" role="group" aria-label="分享目录和下载操作">
         <n-breadcrumb>
           <n-breadcrumb-item v-for="(c, i) in crumbStack" :key="i">
             <button v-if="i < crumbStack.length - 1" class="crumb-link" @click="goCrumb(i)">{{ c.name }}</button>

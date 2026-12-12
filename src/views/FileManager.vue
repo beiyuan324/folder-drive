@@ -368,10 +368,11 @@ onActivated(() => files.refresh());
       </div>
     </div>
 
-    <!-- 拖拽上传全屏遮罩 -->
     <div v-if="dragDepth > 0" class="drop-mask">
-      <n-icon :component="CloudArrowUpIcon" size="48" />
-      <p class="drop-mask-title">松开立即上传到当前目录</p>
+      <div class="drop-hint">
+        <n-icon :component="CloudArrowUpIcon" size="48" />
+        <p class="drop-mask-title">松开立即上传到当前目录</p>
+      </div>
     </div>
 
     <!-- 内容区 -->
@@ -580,19 +581,22 @@ onActivated(() => files.refresh());
   gap: 8px;
 }
 .drop-mask {
-  position: fixed;
+  position: absolute;
   inset: 0;
-  z-index: 999;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
+  z-index: 1;
   background: color-mix(in srgb, var(--accent) 12%, rgba(0, 0, 0, 0.45));
   backdrop-filter: blur(4px);
   border: 2px dashed var(--accent);
   color: #ffffff;
   pointer-events: none;
+}
+.drop-hint {
+  position: sticky;
+  top: 40dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
 }
 .drop-mask-title {
   font-size: 18px;
