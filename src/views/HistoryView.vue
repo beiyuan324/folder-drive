@@ -232,6 +232,10 @@ function clearAll() {
   white-space: nowrap;
   font-weight: 500;
 }
+.history-table tr:focus-within .name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .source-tag {
   font-size: 11.5px;
   font-weight: 500;

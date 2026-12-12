@@ -99,6 +99,7 @@ function selectCurrent() {
           :key="folder.id"
           text
           class="directory-entry"
+          @focus="($event.target as HTMLElement).scrollIntoView({ block: 'nearest', inline: 'nearest' })"
           @click="browse([...breadcrumbs, folder])"
         >
           <template #icon><n-icon :component="FolderIcon" /></template>

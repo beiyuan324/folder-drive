@@ -216,6 +216,10 @@ function iconColor(status: TaskStatus): string | undefined {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.task-item:focus-within .task-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .task-sub {
   display: flex;
   overflow-wrap: anywhere;
