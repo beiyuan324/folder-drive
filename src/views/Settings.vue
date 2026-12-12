@@ -144,14 +144,14 @@ onActivated(refreshAll);
   <div class="settings-page">
     <div class="page-head">
       <h1 class="page-title">设置</h1>
-      <n-button size="small" secondary @click="refreshAll(); credentials?.refresh()">
+      <n-button size="small" secondary :disabled="loading" @click="refreshAll(); credentials?.refresh()">
         <template #icon><n-icon :component="RefreshIcon" /></template>
         刷新状态
       </n-button>
     </div>
 
     <n-spin :show="loading">
-      <div class="cards">
+      <div class="cards" :inert="loading">
         <n-card class="card" title="外观" :bordered="false">
           <n-radio-group
             :value="settings.themeMode"

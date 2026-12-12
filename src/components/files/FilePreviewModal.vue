@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { NButton, NIcon, NModal, NSpace, NTag } from 'naive-ui';
 import { PhArrowSquareOut as RevealIcon, PhImage as ImageGlyph } from '@phosphor-icons/vue';
 import { getFilePreviewKind } from '@/domain/files';
+import TextPreview from './TextPreview.vue';
 import { formatSize } from '@/utils/format';
 import type { FileNode } from '@/types';
 
@@ -54,7 +55,7 @@ const previewKind = computed(() => (props.node && !failed.value ? getFilePreview
           autoplay
         />
         <audio v-else-if="previewKind === 'audio'" :src="url" class="preview-audio" controls @error="failed = true" />
-        <iframe v-else-if="previewKind === 'text'" :src="url" class="preview-frame" />
+        <text-preview v-else-if="previewKind === 'text'" :key="url" :url="url" @error="failed = true" />
         <div v-else class="preview-unavailable">
           <n-icon :component="ImageGlyph" size="44" color="var(--zinc-400)" />
           <p role="status">{{ failed ? '预览加载失败，请在本地打开文件' : '该格式暂不支持直接在线预览' }}</p>
@@ -106,13 +107,6 @@ const previewKind = computed(() => (props.node && !failed.value ? getFilePreview
 }
 .preview-audio {
   width: 100%;
-}
-.preview-frame {
-  width: 100%;
-  height: 62vh;
-  border: 1px solid var(--zinc-200);
-  border-radius: var(--radius-control);
-  background: var(--zinc-100);
 }
 .preview-unavailable {
   display: flex;
