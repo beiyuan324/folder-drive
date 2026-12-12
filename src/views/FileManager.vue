@@ -108,6 +108,7 @@ function goRoot() {
 
 // 新建目录、重命名与移动
 const showNewDir = ref(false);
+const creatingDir = ref(false);
 const showRename = ref(false);
 const renameTarget = ref<FileNode | null>(null);
 const showMove = ref(false);
@@ -115,13 +116,17 @@ const moveTarget = ref<FileNode | null>(null);
 const treeOptions = ref<MoveTreeOption[]>([]);
 
 async function confirmNewDir(rawName: string) {
+  if (creatingDir.value) return;
   const name = rawName.trim();
   if (!name) return message.warning('请输入目录名');
+  creatingDir.value = true;
   try {
     await files.createDir(name);
     showNewDir.value = false;
   } catch (e) {
     message.error(getErrorMessage(e, '新建目录失败'));
+  } finally {
+    creatingDir.value = false;
   }
 }
 
@@ -311,7 +316,7 @@ onDeactivated(() => {
       <div class="toolbar-right">
         <n-tooltip trigger="hover">
           <template #trigger>
-            <n-button quaternary circle size="small" aria-label="刷新" @click="files.refresh()">
+            <n-button quaternary circle size="small" aria-label="刷新" :loading="files.loading" @click="files.refresh()">
               <template #icon><n-icon :component="RefreshIcon" /></template>
             </n-button>
           </template>
@@ -324,6 +329,7 @@ onDeactivated(() => {
               circle
               size="small"
               aria-label="新建目录"
+              :disabled="files.loading || creatingDir"
               @click="showNewDir = true"
             >
               <template #icon><n-icon :component="FolderPlusIcon" /></template>
@@ -393,8 +399,8 @@ onDeactivated(() => {
       <div v-if="files.error" class="error-box">
         <n-alert type="error" :title="files.error">
           <div class="error-row">
-            <span>后端服务可能尚未就绪，请稍后重试</span>
-            <n-button size="small" secondary @click="files.refresh()">重试</n-button>
+            <span>读取失败，仍停留在原目录。</span>
+            <n-button size="small" secondary @click="files.refresh()">刷新当前目录</n-button>
           </div>
         </n-alert>
       </div>
@@ -437,6 +443,7 @@ onDeactivated(() => {
     />
     <file-action-modals
       v-model:show-new-dir="showNewDir"
+      :creating-dir="creatingDir"
       v-model:show-rename="showRename"
       v-model:show-move="showMove"
       :rename-initial="renameTarget?.name || ''"

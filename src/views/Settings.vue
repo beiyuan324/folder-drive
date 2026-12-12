@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onActivated, ref } from 'vue';
+import { computed, onActivated, ref, watch } from 'vue';
 import {
   NButton,
   NIcon,
@@ -56,6 +56,7 @@ const moveFiles = ref(true);
 const savingStorage = ref(false);
 const storageChanged = ref(false);
 const movedFiles = ref(0);
+watch(storageDirInput, () => { storageChanged.value = false; });
 
 const isCustomStorageDir = computed(() => {
   const info = settings.info;
@@ -81,7 +82,7 @@ async function saveStorageDir() {
   try {
     const info = await settings.saveStorageDir(dir, moveFiles.value);
     movedFiles.value = info?.movedFiles ?? 0;
-    storageChanged.value = true;
+    storageChanged.value = storageDirInput.value.trim() === dir;
     message.success(info?.changed ? '存储目录已切换' : '当前已是该目录');
     if (info?.remainingCopies) {
       message.warning(`新目录已生效，旧目录仍有 ${info.remainingCopies} 个文件因占用或内容变化未清理`, { duration: 8000 });

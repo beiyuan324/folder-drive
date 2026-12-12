@@ -46,13 +46,11 @@ export const useFilesStore = defineStore('files', () => {
   async function openSearchResult(node: FileNode) {
     searchQuery.value = '';
     const parent = node.is_dir ? node.id : node.parent_id;
-    await enterDir(parent);
-    if (!error.value && !loading.value && currentDir.value === parent) searchTarget.value = node;
+    if (await enterDir(parent)) searchTarget.value = node;
   }
 
-  async function refresh() {
+  async function enterDir(parent: number | null) {
     const version = ++directoryVersion;
-    const parent = currentDir.value;
     loading.value = true;
     error.value = '';
     try {
@@ -61,8 +59,10 @@ export const useFilesStore = defineStore('files', () => {
         parent == null ? Promise.resolve([]) : api.ancestors(parent),
       ]);
       if (version !== directoryVersion) return;
+      currentDir.value = parent;
       items.value = nextItems;
       breadcrumbs.value = nextBreadcrumbs;
+      return true;
     } catch (e) {
       if (version === directoryVersion) error.value = (e as Error).message;
     } finally {
@@ -70,9 +70,8 @@ export const useFilesStore = defineStore('files', () => {
     }
   }
 
-  async function enterDir(id: number | null) {
-    currentDir.value = id;
-    await refresh();
+  async function refresh() {
+    await enterDir(currentDir.value);
   }
 
   async function createDir(name: string) {

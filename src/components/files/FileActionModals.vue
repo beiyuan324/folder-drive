@@ -5,6 +5,7 @@ import type { MoveTreeOption } from '@/types';
 
 const props = defineProps<{
   showNewDir: boolean;
+  creatingDir: boolean;
   showRename: boolean;
   renameInitial: string;
   showMove: boolean;
@@ -57,6 +58,7 @@ watch(
   >
     <n-input
       v-model:value="newDirName"
+      :readonly="creatingDir"
       placeholder="输入目录名"
       autofocus
       @keydown.enter="emit('createDir', newDirName)"
@@ -64,7 +66,7 @@ watch(
     <template #footer>
       <n-space justify="end">
         <n-button @click="emit('update:showNewDir', false)">取消</n-button>
-        <n-button type="primary" @click="emit('createDir', newDirName)">创建</n-button>
+        <n-button type="primary" :loading="creatingDir" @click="emit('createDir', newDirName)">创建</n-button>
       </n-space>
     </template>
   </n-modal>
