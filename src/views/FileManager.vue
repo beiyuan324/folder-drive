@@ -178,12 +178,14 @@ async function confirmMove(parentId: number | null) {
   }
 }
 
+function restoreFileFocus(node: FileNode | null) {
+  if (node && !visibleItems.value.some((item) => item.id === node.id)) directoryTitle.value?.focus();
+}
+
 function confirmDelete(node: FileNode) {
   dialog.warning({
     title: '删除确认',
-    onAfterLeave: () => {
-      if (!files.items.some((item) => item.id === node.id)) directoryTitle.value?.focus();
-    },
+    onAfterLeave: () => restoreFileFocus(node),
     content: node.is_dir
       ? `将删除目录「${node.name}」及其全部内容，优先移入回收站，失败时永久删除。`
       : `将删除文件「${node.name}」，优先移入回收站，失败时永久删除。`,
@@ -470,6 +472,7 @@ onDeactivated(() => {
       @create-dir="confirmNewDir"
       @rename="confirmRename"
       @move="confirmMove"
+      @move-closed="restoreFileFocus(moveTarget)"
     />
     <file-preview-modal :node="previewNode" :url="previewUrl" @close="closePreview" @reveal="reveal" />
   </div>

@@ -52,6 +52,7 @@ function onFileChange(e: Event) {
     <button
       type="button"
       class="upload-dropzone"
+      tabindex="0"
       :class="{ dragging: dragDepth > 0 }"
       @dragenter.prevent="$event.dataTransfer?.types.includes('Files') && dragDepth++"
       @dragover.prevent

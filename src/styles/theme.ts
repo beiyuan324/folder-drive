@@ -65,6 +65,7 @@ function themeOverrides(
 export const lightOverrides = themeOverrides(light, light.surface, light.divider);
 lightOverrides.Button = {
   ...controls.Button,
+  colorPrimary: '#06583F',
   colorError: '#951D25',
   colorInfo: '#005AB8',
   colorHoverInfo: '#004D9E',

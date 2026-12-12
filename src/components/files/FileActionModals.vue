@@ -19,6 +19,7 @@ const emit = defineEmits<{
   createDir: [name: string];
   rename: [name: string];
   move: [parentId: number | null];
+  moveClosed: [];
 }>();
 
 const newDirName = ref('');
@@ -98,6 +99,7 @@ watch(
     :show="showMove"
     preset="card"
     title="移动到"
+    @after-leave="emit('moveClosed')"
     :style="{ width: '420px' }"
     @update:show="(v) => emit('update:showMove', v)"
   >
