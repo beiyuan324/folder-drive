@@ -26,6 +26,7 @@ const router = useRouter();
 const tasks = useTasksStore();
 const shareText = ref('');
 const parsing = ref(false);
+const parseErrors = ref<string[]>([]);
 const parsed = ref<DriveParseResult[]>([]);
 const {
   active, crumbStack, currentFiles, folderLoading, selectedFids,
@@ -72,21 +73,22 @@ async function parseAll() {
   if (!links.length) return message.warning('请输入分享链接');
   const request = ++parseVersion;
   parsing.value = true;
+  parseErrors.value = [];
   parsed.value = [];
   openShare(null);
   try {
-    for (const link of links) {
+    for (const [index, link] of links.entries()) {
       try {
         const share = await api.parseShare(link);
         if (request !== parseVersion) return;
         parsed.value.push(share);
       } catch (e) {
         if (request !== parseVersion) return;
-        message.error((e as Error).message);
+        parseErrors.value.push(`第 ${index + 1} 个链接：${(e as Error).message}`);
       }
     }
     if (parsed.value.length) {
-      message.success(`已解析 ${parsed.value.length}/${links.length} 个分享`);
+      if (!parseErrors.value.length) message.success(`已解析 ${parsed.value.length} 个分享`);
       if (!active.value) switchLink(0);
     }
   } finally {
@@ -103,6 +105,7 @@ function showFolderError(e: unknown) {
 }
 
 const resultsHeader = ref<HTMLElement | null>(null);
+const selectedDownload = ref<InstanceType<typeof NButton> | null>(null);
 
 async function enterFolder(file: DriveFile) {
   resultsHeader.value?.focus();
@@ -172,7 +175,10 @@ async function downloadBatch(kind: 'selected' | 'all') {
       selectedDestination?.id,
     );
     message.info(`已创建 ${created}/${targets.length} 个下载任务${confirming ? `，${confirming} 个待确认` : ''}`);
-    if (crumbStack.value === crumbs) selectedFids.value = new Set();
+    if (crumbStack.value === crumbs) {
+      if (document.activeElement === selectedDownload.value?.$el) resultsHeader.value?.focus();
+      selectedFids.value = new Set();
+    }
   } catch (e) {
     message.error((e as Error).message);
   } finally {
@@ -188,6 +194,7 @@ function clearAll() {
   parseVersion++;
   parsing.value = false;
   shareText.value = '';
+  parseErrors.value = [];
   destination.value = null;
   parsed.value = [];
   openShare(null);
@@ -217,6 +224,11 @@ function clearAll() {
         </n-button>
         <n-button secondary @click="clearAll">清空</n-button>
       </n-space>
+      <n-alert v-if="parseErrors.length" type="error" :title="`解析失败 ${parseErrors.length} 个，成功 ${parsed.length} 个`">
+        <div class="parse-errors" tabindex="0">
+          <div v-for="error in parseErrors" :key="error">{{ error }}</div>
+        </div>
+      </n-alert>
       <n-alert
         v-if="active?.cookieUsed === false"
         type="warning"
@@ -260,6 +272,7 @@ function clearAll() {
           <download-directory-picker v-model="destination" :disabled="!!batchBusy" />
           <n-button
             v-if="selectedFids.size > 0"
+            ref="selectedDownload"
             size="small"
             type="primary"
             :disabled="folderLoading || batchBusy === 'all'"
@@ -383,6 +396,11 @@ function clearAll() {
 }
 .parse-actions {
   margin-top: 2px;
+}
+.parse-errors {
+  max-height: 25dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 .cookie-tip {
   font-size: 13px;

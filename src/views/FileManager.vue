@@ -1,5 +1,5 @@
 ﻿<script setup lang="ts">
-import { computed, nextTick, onActivated, ref, watch } from 'vue';
+import { computed, nextTick, onActivated, onDeactivated, ref, watch } from 'vue';
 import { NAlert, NButton, NDropdown, NIcon, NSpin, NTooltip, useDialog, useMessage } from 'naive-ui';
 import {
   PhArrowClockwise as RefreshIcon,
@@ -242,6 +242,14 @@ function onDrop(e: DragEvent) {
 }
 
 onActivated(() => files.refresh());
+onDeactivated(() => {
+  files.showUpload = false;
+  showNewDir.value = false;
+  showRename.value = false;
+  showMove.value = false;
+  closePreview();
+  dragDepth.value = 0;
+});
 </script>
 
 <template>

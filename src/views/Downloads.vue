@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onActivated, ref } from 'vue';
+import { computed, onActivated, onDeactivated, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { NAlert, NButton, NEmpty, NIcon, NSpin, useDialog, useMessage } from 'naive-ui';
 import {
@@ -145,6 +145,7 @@ function confirmDelete(t: TaskItem) {
 }
 
 onActivated(requestNotifyPermission);
+onDeactivated(() => { showNew.value = false; });
 </script>
 
 <template>

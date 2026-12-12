@@ -109,6 +109,7 @@ onUnmounted(() => {
     <button
       v-if="sidebarOpen"
       class="sidebar-scrim"
+      tabindex="-1"
       aria-label="关闭导航"
       @click="sidebarOpen = false"
     />
