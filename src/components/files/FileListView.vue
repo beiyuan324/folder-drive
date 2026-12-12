@@ -157,7 +157,7 @@ const emit = defineEmits<{
 .cell-actions {
   text-align: right;
 }
-@media (max-width: 680px) {
+@media (max-width: 800px) {
   .list-table th:nth-child(4),
   .list-table td:nth-child(4) {
     display: none;

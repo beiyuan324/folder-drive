@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
+import { getErrorMessage } from '@/utils/format';
 import { api } from '@/api';
 import type { FileNode } from '@/types';
 
@@ -14,39 +15,35 @@ export const useFilesStore = defineStore('files', () => {
   const searchQuery = ref('');
   const searchResults = ref<FileNode[]>([]);
   const searching = ref(false);
-  let searchVersion = 0;
+  const searchError = ref('');
   let directoryVersion = 0;
 
-  async function doSearch() {
-    const version = ++searchVersion;
-    const q = searchQuery.value.trim();
-    if (!q) {
-      searchResults.value = [];
-      searching.value = false;
-      return;
-    }
-    searching.value = true;
-    try {
-      const results = await api.search(q);
-      if (version === searchVersion && searchQuery.value.trim() === q) {
-        searchResults.value = results;
+  watch(() => searchQuery.value.trim(), (query, _, onCleanup) => {
+    searchResults.value = [];
+    searchError.value = '';
+    searching.value = !!query;
+    if (!query) return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const results = await api.search(query);
+        if (!cancelled) searchResults.value = results;
+      } catch (e) {
+        if (!cancelled) searchError.value = getErrorMessage(e, '搜索失败');
+      } finally {
+        if (!cancelled) searching.value = false;
       }
-    } finally {
-      if (version === searchVersion) searching.value = false;
-    }
-  }
+    }, 250);
+    onCleanup(() => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    });
+  });
 
   async function openSearchResult(node: FileNode) {
-    if (node.is_dir) {
-      searchQuery.value = '';
-      searchResults.value = [];
-      await enterDir(node.id);
-    } else {
-      // 文件：跳转到其所在目录并预览
-      searchQuery.value = '';
-      searchResults.value = [];
-      await enterDir(node.parent_id);
-    }
+    searchQuery.value = '';
+    await enterDir(node.is_dir ? node.id : node.parent_id);
   }
 
   async function refresh() {
@@ -106,7 +103,7 @@ export const useFilesStore = defineStore('files', () => {
 
   return {
     currentDir, items, breadcrumbs, loading, error, uploading,
-    showUpload, searchQuery, searchResults, searching,
-    refresh, enterDir, createDir, upload, rename, move, remove, doSearch, openSearchResult,
+    showUpload, searchQuery, searchResults, searching, searchError,
+    refresh, enterDir, createDir, upload, rename, move, remove, openSearchResult,
   };
 });

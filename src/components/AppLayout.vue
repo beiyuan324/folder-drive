@@ -35,7 +35,25 @@ const tasks = useTasksStore();
 const message = useMessage();
 useTaskNotifications();
 const searchInputRef = ref<InputInst | null>(null);
+const searchOpen = ref(false);
 const sidebarOpen = ref(false);
+const sidebarToggle = ref<InstanceType<typeof NButton> | null>(null);
+const brand = ref<HTMLButtonElement | null>(null);
+const compact = window.matchMedia('(max-width: 680px)');
+
+function closeSidebar() {
+  sidebarOpen.value = false;
+}
+watch(sidebarOpen, (open) => {
+  if (open) brand.value?.focus();
+  else if (compact.matches) sidebarToggle.value?.$el.focus();
+}, { flush: 'post' });
+
+function leaveSearch(event: FocusEvent) {
+  if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) {
+    searchOpen.value = false;
+  }
+}
 const activeTasksCount = computed(
   () => tasks.tasks.filter(isTaskActive).length,
 );
@@ -58,30 +76,29 @@ function handleKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') sidebarOpen.value = false;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
-    router.push('/files').then(() => searchInputRef.value?.focus());
+    closeSidebar();
+    router.push('/files').then(() => {
+      searchInputRef.value?.focus();
+      searchOpen.value = true;
+    });
   }
 }
-let searchDebounce = 0;
-watch(
-  () => files.searchQuery,
-  () => {
-    window.clearTimeout(searchDebounce);
-    searchDebounce = window.setTimeout(() => {
-      files.doSearch().catch(() => {});
-    }, 250);
-  },
-);
+watch(() => route.path, () => {
+  closeSidebar();
+  searchOpen.value = false;
+});
 onMounted(() => {
   if (isDesktop()) {
     void getServerPort().catch((error: Error) => message.error(error.message, { duration: 0, closable: true }));
   }
   settings.load();
   tasks.startPolling();
+  compact.addEventListener('change', closeSidebar);
   window.addEventListener('keydown', handleKeydown);
 });
 onUnmounted(() => {
   tasks.stopPolling();
-  window.clearTimeout(searchDebounce);
+  compact.removeEventListener('change', closeSidebar);
   window.removeEventListener('keydown', handleKeydown);
 });
 </script>
@@ -95,7 +112,7 @@ onUnmounted(() => {
       @click="sidebarOpen = false"
     />
     <aside class="app-sider" :class="{ 'is-open': sidebarOpen }" aria-label="主导航">
-      <button class="brand" aria-label="folder-drive，打开我的文件" @click="navigate('/files')">
+      <button ref="brand" class="brand" aria-label="folder-drive，打开我的文件" @click="navigate('/files')">
         <img class="brand-mark" src="@/assets/app-icon.png" alt="" />
         <strong>folder-drive</strong>
       </button>
@@ -125,13 +142,14 @@ onUnmounted(() => {
         </button>
       </div>
     </aside>
-    <div class="app-main">
+    <div class="app-main" :inert="sidebarOpen">
       <header class="app-header" data-tauri-drag-region>
         <div class="header-location" data-tauri-drag-region>
           <n-tooltip
             ><template #trigger
               ><n-button
                 quaternary
+                ref="sidebarToggle"
                 class="sidebar-toggle"
                 aria-label="切换导航"
                 :aria-expanded="sidebarOpen"
@@ -144,43 +162,54 @@ onUnmounted(() => {
           >
         </div>
         <div class="header-right">
-          <n-popover
+          <div
             v-if="route.path === '/files'"
-            trigger="focus"
-            :show="files.searchQuery.length > 0"
-            placement="bottom-end"
+            @focusin="searchOpen = true"
+            @focusout="leaveSearch"
+            @keydown.esc="searchInputRef?.focus(); searchOpen = false"
           >
-            <template #trigger
-              ><n-input
-                ref="searchInputRef"
-                v-model:value="files.searchQuery"
-                class="search-input"
-                placeholder="搜索文件"
-                :input-props="{ 'aria-label': '搜索文件' }"
-                clearable
-                ><template #prefix
-                  ><n-icon :component="PhMagnifyingGlass" :size="16" /></template></n-input
-            ></template>
-            <div class="search-panel">
-              <n-spin v-if="files.searching" size="small" />
-              <n-empty
-                v-else-if="!files.searchResults.length"
-                description="没有找到相关文件"
-                size="small"
-              />
-              <button
-                v-for="result in files.searchResults"
-                :key="result.id"
-                class="search-item"
-                @click="files.openSearchResult(result)"
-              >
-                <n-icon :component="result.is_dir ? PhFolderSimple : PhFile" :size="18" /><span
-                  class="search-item-name"
-                  >{{ result.name }}</span
-                ><n-icon :component="PhCaretRight" :size="12" />
-              </button>
-            </div>
-          </n-popover>
+            <n-popover
+              trigger="manual"
+              :to="false"
+              :show="searchOpen && !!files.searchQuery.trim()"
+              placement="bottom-end"
+            >
+              <template #trigger
+                ><n-input
+                  ref="searchInputRef"
+                  v-model:value="files.searchQuery"
+                  class="search-input"
+                  @click="searchOpen = true"
+                  @update:value="searchOpen = true"
+                  placeholder="搜索文件"
+                  :input-props="{ 'aria-label': '搜索文件' }"
+                  clearable
+                  ><template #prefix
+                    ><n-icon :component="PhMagnifyingGlass" :size="16" /></template></n-input
+              ></template>
+              <div class="search-panel">
+                <n-spin v-if="files.searching" size="small" />
+                <div v-else-if="files.searchError" role="alert">{{ files.searchError }}</div>
+                <n-empty
+                  v-else-if="!files.searchResults.length"
+                  description="没有找到相关文件"
+                  size="small"
+                />
+                <button
+                  v-for="result in files.searchResults"
+                  :key="result.id"
+                  class="search-item"
+                  :title="result.name"
+                  @click="files.openSearchResult(result)"
+                >
+                  <n-icon :component="result.is_dir ? PhFolderSimple : PhFile" :size="18" /><span
+                    class="search-item-name"
+                    >{{ result.name }}</span
+                  ><n-icon :component="PhCaretRight" :size="12" />
+                </button>
+              </div>
+            </n-popover>
+          </div>
           <n-dropdown
             trigger="click"
             :options="themeOptions"
@@ -224,6 +253,7 @@ onUnmounted(() => {
 }
 .app-sider {
   width: 208px;
+  overflow-y: auto;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -337,7 +367,8 @@ onUnmounted(() => {
 }
 .search-panel {
   width: min(320px, 75vw);
-  max-height: 340px;
+  max-height: min(340px, calc(100dvh - 100px));
+  overflow-wrap: anywhere;
   overflow: auto;
   padding: 8px 0;
 }
@@ -353,6 +384,9 @@ onUnmounted(() => {
   color: var(--accent);
   text-align: left;
   cursor: pointer;
+}
+.search-item:focus-visible {
+  outline-offset: -3px;
 }
 .search-item:hover {
   background: var(--hover);

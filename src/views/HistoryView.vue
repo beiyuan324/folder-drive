@@ -76,7 +76,7 @@ async function copyLink(t: TaskItem) {
 function clearAll() {
   dialog.warning({
     title: '清空历史确认',
-    content: `确定清空全部 ${history.value.length} 条历史记录吗？此操作不可恢复。`,
+    content: '确定清空全部历史记录吗？此操作不可恢复。',
     positiveText: '清空',
     negativeText: '取消',
     onPositiveClick: async () => {
@@ -239,7 +239,7 @@ function clearAll() {
   font-size: 11.5px;
   color: var(--danger);
 }
-@media (max-width: 680px) {
+@media (max-width: 900px) {
   .history-table :deep(th:nth-child(2)),
   .history-table :deep(td:nth-child(2)),
   .history-table :deep(th:nth-child(4)),
@@ -247,7 +247,7 @@ function clearAll() {
     display: none;
   }
   .history-table :deep(th:nth-child(3)) {
-    width: 76px !important;
+    width: 96px !important;
   }
   .history-table :deep(th:last-child) {
     width: 100px !important;

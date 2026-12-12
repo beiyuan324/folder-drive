@@ -283,6 +283,9 @@ onActivated(requestNotifyPermission);
   border-radius: 6px;
   transition: background 0.12s ease, color 0.12s ease;
 }
+.filter-tab:focus-visible {
+  outline-offset: -3px;
+}
 .filter-tab:hover {
   color: var(--zinc-900);
 }

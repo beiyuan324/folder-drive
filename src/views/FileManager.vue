@@ -231,7 +231,7 @@ onActivated(() => files.refresh());
   >
     <div class="page-head">
       <h1 class="page-title">{{ currentTitle }}</h1>
-      <n-button type="primary" @click="files.showUpload = true">
+      <n-button type="primary" :loading="files.uploading" @click="files.showUpload = true">
         <template #icon><n-icon :component="UploadIcon" /></template>上传文件
       </n-button>
     </div>
@@ -440,6 +440,10 @@ onActivated(() => files.refresh());
   color: var(--zinc-500);
   font-size: 12px;
   cursor: pointer;
+}
+.file-categories button:focus-visible,
+.path-btn:focus-visible {
+  outline-offset: -3px;
 }
 .file-categories button:hover {
   color: var(--zinc-900);

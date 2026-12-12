@@ -7,9 +7,7 @@ import type { DriveCredential, DrivePlatform } from '@/types';
 
 const platforms = DRIVE_PLATFORMS;
 const active = ref<DrivePlatform>('uc');
-const configured = reactive<Record<DrivePlatform, boolean>>({
-  uc: false, quark: false, baidu: false, xunlei: false,
-});
+const configured = reactive<Partial<Record<DrivePlatform, boolean>>>({});
 const statusErrors = reactive<Record<DrivePlatform, boolean>>({
   uc: false, quark: false, baidu: false, xunlei: false,
 });
@@ -97,7 +95,7 @@ async function clear(platform: DrivePlatform) {
           <n-button type="primary" size="small" :loading="busy" :aria-label="`保存 ${DRIVE_NAMES[platform]} 凭据`" @click="save(platform)">保存</n-button>
           <n-button size="small" :disabled="(!configured[platform] && !statusErrors[platform]) || busy" :aria-label="`清除 ${DRIVE_NAMES[platform]} 凭据`" @click="clear(platform)">清除</n-button>
           <n-tag :type="statusErrors[platform] ? 'error' : configured[platform] ? 'success' : 'default'" size="small" :bordered="false">
-            {{ statusErrors[platform] ? '状态读取失败' : configured[platform] ? '已配置' : '未配置' }}
+            {{ statusErrors[platform] ? '状态读取失败' : configured[platform] === undefined ? '读取中' : configured[platform] ? '已配置' : '未配置' }}
           </n-tag>
         </n-space>
       </div>

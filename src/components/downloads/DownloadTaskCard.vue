@@ -215,6 +215,7 @@ function iconColor(status: TaskStatus): string | undefined {
 }
 .task-sub {
   display: flex;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 8px;
   margin-top: 6px;
@@ -254,7 +255,7 @@ function iconColor(status: TaskStatus): string | undefined {
   border: 1px solid color-mix(in srgb, var(--warning) 25%, transparent);
   border-radius: var(--radius-control);
   font-size: 12.5px;
-  color: var(--warning);
+  color: var(--zinc-800);
 }
 .cookie-banner-text {
   display: flex;

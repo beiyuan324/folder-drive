@@ -179,6 +179,8 @@ function submitForm() {
   color: var(--accent);
 }
 .torrent-selected {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -212,6 +214,11 @@ function submitForm() {
   .source-group :deep(.n-radio-button) {
     padding: 0 6px;
     font-size: 12px;
+  }
+}
+@media (max-width: 360px) {
+  .source-group :deep(.n-icon) {
+    display: none;
   }
 }
 </style>

@@ -53,9 +53,9 @@ function selectCurrent() {
 </script>
 
 <template>
-  <n-popover :show="show" trigger="click" placement="bottom-start" @update:show="toggle">
+  <n-popover :show="show" trigger="click" internal-trap-focus placement="bottom-start" @update:show="toggle">
     <template #trigger>
-      <n-button secondary :disabled="disabled" :title="destination?.label ?? rootLabel">
+      <n-button secondary class="directory-trigger" :disabled="disabled" :title="destination?.label ?? rootLabel">
         <template #icon><n-icon :component="FolderIcon" /></template>
         <span class="destination-label">下载到 {{ destination?.label ?? rootLabel }}</span>
       </n-button>
@@ -114,7 +114,10 @@ function selectCurrent() {
   text-overflow: ellipsis;
 }
 .directory-browser {
-  width: 290px;
+  width: min(290px, calc(100vw - 48px));
+  max-height: calc(100dvh - 64px);
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 .directory-list {
   display: flex;
@@ -129,7 +132,11 @@ function selectCurrent() {
 .directory-status {
   color: var(--zinc-500);
 }
+.directory-trigger,
 .directory-entry {
   max-width: 100%;
+}
+.directory-entry:focus-visible {
+  outline-offset: -2px;
 }
 </style>

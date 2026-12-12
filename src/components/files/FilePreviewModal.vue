@@ -34,12 +34,12 @@ const previewKind = computed(() => (props.node ? getFilePreviewKind(props.node) 
     :style="{ width: 'min(860px, 92vw)' }"
     @close="emit('close')"
   >
-    <template #header-extra>
-      <n-space v-if="node" size="small" align="center">
-        <n-tag size="small" :bordered="false">{{ formatSize(node.size) }}</n-tag>
-        <n-tag size="small" :bordered="false" type="info">{{ node.mime || '未知格式' }}</n-tag>
-      </n-space>
-    </template>
+    <n-space v-if="node" size="small" align="center">
+      <n-tag size="small" :bordered="false">{{ formatSize(node.size) }}</n-tag>
+      <n-tag size="small" :bordered="false" type="info">
+        <span class="preview-mime" :title="node.mime">{{ node.mime || '未知格式' }}</span>
+      </n-tag>
+    </n-space>
     <div class="preview-body">
       <template v-if="node">
         <img v-if="previewKind === 'image'" :src="url" class="preview-img" alt="图片预览" />
@@ -76,6 +76,12 @@ const previewKind = computed(() => (props.node ? getFilePreviewKind(props.node) 
 </template>
 
 <style scoped>
+.preview-mime {
+  display: block;
+  max-width: calc(100vw - 120px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .preview-body {
   min-height: 240px;
   display: flex;

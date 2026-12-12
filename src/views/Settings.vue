@@ -462,6 +462,9 @@ onActivated(refreshAll);
   font-size: 13px;
 }
 @media (max-width: 680px) {
+  .appearance-options :deep(.n-radio__label) {
+    padding: 0;
+  }
   .storage-input-row,
   .storage-actions-row {
     flex-wrap: wrap;

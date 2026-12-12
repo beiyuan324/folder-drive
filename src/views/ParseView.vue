@@ -212,7 +212,7 @@ function clearAll() {
         <n-button secondary @click="clearAll">清空</n-button>
       </n-space>
       <n-alert
-        v-if="!active?.cookieUsed && parsed.length"
+        v-if="active?.cookieUsed === false"
         type="warning"
         :show-icon="false"
         class="cookie-tip"
@@ -245,8 +245,8 @@ function clearAll() {
     <div v-if="active" class="panel">
       <div class="results-header">
         <n-breadcrumb>
-          <n-breadcrumb-item v-for="(c, i) in crumbStack" :key="i" @click="goCrumb(i)">
-            <a v-if="i < crumbStack.length - 1" class="crumb-link">{{ c.name }}</a>
+          <n-breadcrumb-item v-for="(c, i) in crumbStack" :key="i">
+            <button v-if="i < crumbStack.length - 1" class="crumb-link" @click="goCrumb(i)">{{ c.name }}</button>
             <span v-else class="crumb-current">{{ c.name }}</span>
           </n-breadcrumb-item>
         </n-breadcrumb>
@@ -409,6 +409,10 @@ function clearAll() {
   flex-wrap: wrap;
 }
 .crumb-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  outline-offset: 0;
   color: var(--accent);
   cursor: pointer;
 }
