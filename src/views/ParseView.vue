@@ -150,6 +150,7 @@ async function downloadBatch(kind: 'selected' | 'all') {
           positiveText: '开始下载', negativeText: '取消',
           onPositiveClick: () => resolve(true), onNegativeClick: () => resolve(false),
           onClose: () => resolve(false), onMaskClick: () => resolve(false),
+          onEsc: () => resolve(false),
         });
       });
       if (!confirmed) return;

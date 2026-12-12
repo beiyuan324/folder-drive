@@ -12,6 +12,7 @@ watch(() => updates.promptRequest, () => {
   dialog.info({
     title: `发现新版本 ${updates.update.version}`,
     content: `${updates.update.notes || '新版本已发布。'}\n\n下载并校验后，空闲时将安装并重启；传输进行中会保留更新，待你手动安装。`,
+    contentStyle: { whiteSpace: 'pre-wrap', maxHeight: '50dvh', overflow: 'auto' },
     positiveText: '下载更新',
     negativeText: '稍后',
     onPositiveClick: () => { void updates.download(); },

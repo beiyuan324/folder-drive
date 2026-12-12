@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { NButton, NIcon, NModal, NSpace, NTag } from 'naive-ui';
 import { PhArrowSquareOut as RevealIcon, PhImage as ImageGlyph } from '@phosphor-icons/vue';
 import { getFilePreviewKind } from '@/domain/files';
@@ -23,7 +23,9 @@ const open = computed({
   },
 });
 
-const previewKind = computed(() => (props.node ? getFilePreviewKind(props.node) : 'unsupported'));
+const failed = ref(false);
+watch(() => props.node, () => { failed.value = false; });
+const previewKind = computed(() => (props.node && !failed.value ? getFilePreviewKind(props.node) : 'unsupported'));
 </script>
 
 <template>
@@ -42,19 +44,20 @@ const previewKind = computed(() => (props.node ? getFilePreviewKind(props.node) 
     </n-space>
     <div class="preview-body">
       <template v-if="node">
-        <img v-if="previewKind === 'image'" :src="url" class="preview-img" alt="图片预览" />
+        <img v-if="previewKind === 'image'" :src="url" class="preview-img" alt="图片预览" @error="failed = true" />
         <video
           v-else-if="previewKind === 'video'"
           :src="url"
           class="preview-media"
+          @error="failed = true"
           controls
           autoplay
         />
-        <audio v-else-if="previewKind === 'audio'" :src="url" class="preview-audio" controls />
+        <audio v-else-if="previewKind === 'audio'" :src="url" class="preview-audio" controls @error="failed = true" />
         <iframe v-else-if="previewKind === 'text'" :src="url" class="preview-frame" />
         <div v-else class="preview-unavailable">
           <n-icon :component="ImageGlyph" size="44" color="var(--zinc-400)" />
-          <p>该格式暂不支持直接在线预览</p>
+          <p role="status">{{ failed ? '预览加载失败，请在本地打开文件' : '该格式暂不支持直接在线预览' }}</p>
           <n-button type="primary" secondary @click="emit('reveal', node)">
             <template #icon><n-icon :component="RevealIcon" /></template>
             在系统文件管理器中打开

@@ -11,6 +11,7 @@ const destination = defineModel<DownloadDestination | null>({ required: true });
 
 const rootLabel = '网盘根目录';
 const show = ref(false);
+const browser = ref<HTMLDivElement | null>(null);
 const breadcrumbs = ref<FileNode[]>([]);
 const folders = ref<FileNode[]>([]);
 const loading = ref(false);
@@ -19,6 +20,7 @@ let request = 0;
 
 async function browse(path: FileNode[]) {
   const version = ++request;
+  browser.value?.focus({ preventScroll: true });
   breadcrumbs.value = path;
   folders.value = [];
   error.value = '';
@@ -61,7 +63,7 @@ function selectCurrent() {
       </n-button>
     </template>
 
-    <div class="directory-browser">
+    <div ref="browser" class="directory-browser" tabindex="-1" role="group" aria-label="选择下载目录">
       <n-breadcrumb>
         <n-breadcrumb-item>
           <n-button v-if="breadcrumbs.length" text @click="browse([])">{{ rootLabel }}</n-button>
@@ -118,6 +120,9 @@ function selectCurrent() {
   max-height: calc(100dvh - 64px);
   overflow: auto;
   overflow-wrap: anywhere;
+}
+.directory-browser:focus-visible {
+  outline-offset: -2px;
 }
 .directory-list {
   display: flex;

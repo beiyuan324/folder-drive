@@ -50,6 +50,10 @@ const emit = defineEmits<{
         v-for="node in items"
         :key="node.id"
         :class="{ 'row-selected': selectedId === node.id }"
+        tabindex="0"
+        :aria-selected="selectedId === node.id"
+        @keydown.space.self.prevent="emit('select', node)"
+        @keydown.enter.self.prevent="emit('open', node)"
         @click="emit('select', node)"
         @dblclick="emit('open', node)"
       >
@@ -108,6 +112,9 @@ const emit = defineEmits<{
 .list-table tr {
   cursor: pointer;
   transition: background 0.1s ease;
+}
+.list-table tr:focus-visible {
+  outline-offset: -3px;
 }
 .list-table tr:hover td {
   background: var(--hover);
