@@ -99,7 +99,7 @@ const emit = defineEmits<{
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding: 14px 10px 12px;
+  padding: 32px 10px 12px;
   min-width: 0;
   min-height: 168px;
   background: var(--surface);
@@ -170,9 +170,6 @@ const emit = defineEmits<{
   }
 }
 @media (max-width: 680px), (hover: none) {
-  .grid-item {
-    padding-top: 32px;
-  }
   .grid-actions {
     opacity: 1;
   }

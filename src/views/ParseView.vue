@@ -8,6 +8,7 @@ import { PhPlay as ParseIcon, PhDownloadSimple as DownloadIcon,
 import { api } from '@/api';
 import { useTasksStore } from '@/stores/tasks';
 import { useShareDirectory } from '@/composables/useShareDirectory';
+import { vFollowPath } from '@/utils/followPath';
 import { DRIVE_NAMES as driveNames } from '@/constants';
 import {
   flattenShareFiles,
@@ -249,7 +250,7 @@ function clearAll() {
 
     <div v-if="active" class="panel">
       <div ref="resultsHeader" class="results-header" tabindex="-1" role="group" aria-label="分享目录和下载操作">
-        <n-breadcrumb>
+        <n-breadcrumb v-follow-path="crumbStack">
           <n-breadcrumb-item v-for="(c, i) in crumbStack" :key="i">
             <button v-if="i < crumbStack.length - 1" class="crumb-link" @click="goCrumb(i)">{{ c.name }}</button>
             <span v-else class="crumb-current">{{ c.name }}</span>

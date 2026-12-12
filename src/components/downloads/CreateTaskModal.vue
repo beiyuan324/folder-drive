@@ -168,7 +168,7 @@ function submitForm() {
   border: 2px dashed var(--zinc-300);
   border-radius: var(--radius-panel);
   background: var(--zinc-100);
-  color: var(--zinc-500);
+  color: var(--zinc-600);
   cursor: pointer;
   transition: all 0.15s ease;
 }
@@ -193,7 +193,7 @@ function submitForm() {
 }
 .torrent-size {
   font-size: 12px;
-  color: var(--zinc-500);
+  color: var(--zinc-600);
 }
 .torrent-hint {
   font-size: 13px;

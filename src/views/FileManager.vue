@@ -24,6 +24,7 @@ import {
 } from '@/domain/files';
 import { revealInFolder } from '@/services/desktop';
 import { formatSize, getErrorMessage } from '@/utils/format';
+import { vFollowPath } from '@/utils/followPath';
 import FileActionModals from '@/components/files/FileActionModals.vue';
 import FileGridView from '@/components/files/FileGridView.vue';
 import FileListView from '@/components/files/FileListView.vue';
@@ -52,14 +53,15 @@ const emptyDescription = computed(() =>
   category.value === 'all' ? '还没有文件' : '没有此类型的文件',
 );
 
+const filePage = ref<HTMLElement | null>(null);
 watch(
   () => files.currentDir,
   () => {
     selectedId.value = null;
     category.value = 'all';
+    filePage.value?.parentElement?.scrollTo(0, 0);
   },
 );
-const filePage = ref<HTMLElement | null>(null);
 watch(() => files.searchTarget, async (target) => {
   if (!target) return;
   files.searchTarget = null;
@@ -274,7 +276,7 @@ onActivated(() => files.refresh());
     <!-- 工具条 -->
     <div class="toolbar">
       <div v-if="files.currentDir !== null" class="toolbar-left">
-        <nav class="path-bar" aria-label="文件路径">
+        <nav v-follow-path="files.breadcrumbs.at(-1)?.id" class="path-bar" aria-label="文件路径">
           <button
             class="path-btn root-btn"
             :class="{ active: files.currentDir == null }"
@@ -322,6 +324,7 @@ onActivated(() => files.refresh());
         <n-dropdown
           trigger="click"
           :options="sortOptions"
+          :value="sortBy"
           @select="(key: string) => (sortBy = key as FileSortBy)"
         >
           <n-tooltip>

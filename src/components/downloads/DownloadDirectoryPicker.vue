@@ -4,6 +4,7 @@ import { NBreadcrumb, NBreadcrumbItem, NButton, NIcon, NPopover, NSpin } from 'n
 import { PhFolderSimple as FolderIcon } from '@phosphor-icons/vue';
 import { api } from '@/api';
 import { getErrorMessage } from '@/utils/format';
+import { vFollowPath } from '@/utils/followPath';
 import type { DownloadDestination, FileNode } from '@/types';
 
 const props = defineProps<{ disabled?: boolean }>();
@@ -68,7 +69,7 @@ function selectCurrent() {
     </template>
 
     <div ref="browser" class="directory-browser" tabindex="-1" role="dialog" aria-modal="true" aria-label="选择下载目录">
-      <n-breadcrumb>
+      <n-breadcrumb v-follow-path="breadcrumbs">
         <n-breadcrumb-item>
           <n-button v-if="breadcrumbs.length" text @click="browse([])">{{ rootLabel }}</n-button>
           <span v-else>{{ rootLabel }}</span>
