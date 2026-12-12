@@ -71,7 +71,10 @@ async function clear(platform: DrivePlatform) {
 
 <template>
   <n-tabs v-model:value="active" type="line">
-    <n-tab-pane v-for="platform in platforms" :key="platform" :name="platform" :tab="DRIVE_NAMES[platform]">
+    <n-tab-pane v-for="platform in platforms" :key="platform" :name="platform">
+      <template #tab>
+        <button type="button" class="platform-tab" :aria-pressed="active === platform">{{ DRIVE_NAMES[platform] }}</button>
+      </template>
       <div class="credential-fields">
         <label :for="`credential-${platform}-cookie`">Cookie</label>
         <n-input
@@ -108,6 +111,16 @@ async function clear(platform: DrivePlatform) {
 </template>
 
 <style scoped>
+.platform-tab {
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.platform-tab:focus-visible {
+  outline-offset: -2px;
+}
 .credential-fields {
   display: flex;
   flex-direction: column;

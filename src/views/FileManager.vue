@@ -177,6 +177,9 @@ async function confirmMove(parentId: number | null) {
 function confirmDelete(node: FileNode) {
   dialog.warning({
     title: '删除确认',
+    onAfterLeave: () => {
+      if (!files.items.some((item) => item.id === node.id)) directoryTitle.value?.focus();
+    },
     content: node.is_dir
       ? `将删除目录「${node.name}」及其全部内容，优先移入回收站，失败时永久删除。`
       : `将删除文件「${node.name}」，优先移入回收站，失败时永久删除。`,

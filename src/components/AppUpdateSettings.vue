@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import {
-  NAlert, NButton, NDescriptions, NDescriptionsItem, NProgress, NSpace, NSwitch, useDialog, useMessage,
+  NAlert, NButton, NDescriptions, NDescriptionsItem, NProgress, NSpace, NSpin, NSwitch, useDialog, useMessage,
 } from 'naive-ui';
 import { formatSize } from '@/utils/format';
 import { useUpdaterStore } from '@/stores/updater';
@@ -50,7 +50,8 @@ function install() {
       <p>{{ updates.update.notes }}</p>
     </div>
     <div v-if="updates.phase === 'downloading'" class="download-progress">
-      <n-progress type="line" :percentage="updates.progress" :processing="true" :show-indicator="!!updates.totalBytes" />
+      <n-progress v-if="updates.totalBytes" type="line" :percentage="updates.progress" processing />
+      <n-spin v-else :size="14" />
       <span>{{ formatSize(updates.downloadedBytes) }}{{ updates.totalBytes ? ' / ' + formatSize(updates.totalBytes) : ' · 正在下载并校验签名' }}</span>
     </div>
     <n-alert v-if="updates.blockedReason" type="warning" :show-icon="false">{{ updates.blockedReason }}</n-alert>

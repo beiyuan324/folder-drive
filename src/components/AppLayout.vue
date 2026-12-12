@@ -76,7 +76,7 @@ function handleKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') sidebarOpen.value = false;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
-    if (document.querySelector('[aria-modal="true"]')) return;
+    if (document.querySelector('[aria-modal="true"], [role="dialog"]')) return;
     closeSidebar();
     router.push('/files').then(() => {
       searchInputRef.value?.focus();
