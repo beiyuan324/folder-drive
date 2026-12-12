@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Component } from 'vue';
+import { onBeforeUnmount, ref, type Component } from 'vue';
 import { NButton, NIcon, NProgress, NSpin, NTag, NTooltip } from 'naive-ui';
 import {
   PhArrowDown as ArrowDownIcon,
@@ -33,7 +33,13 @@ const emit = defineEmits<{
   togglePause: [task: TaskItem];
   delete: [task: TaskItem];
   goSettings: [];
+  focusRemoved: [];
 }>();
+
+const card = ref<HTMLElement | null>(null);
+onBeforeUnmount(() => {
+  if (card.value?.contains(document.activeElement)) emit('focusRemoved');
+});
 
 const STATUS_ICONS: Partial<Record<TaskStatus, Component>> = {
   queued: ClockIcon,
@@ -53,7 +59,7 @@ function iconColor(status: TaskStatus): string | undefined {
 </script>
 
 <template>
-  <div class="task-item">
+  <div ref="card" class="task-item">
     <div class="task-icon" :class="`icon-${task.status}`">
       <n-icon
         :component="STATUS_ICONS[task.status] || ClockIcon"

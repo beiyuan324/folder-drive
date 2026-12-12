@@ -126,13 +126,8 @@ async function createTask(payload: {
 
 async function togglePause(t: TaskItem) {
   try {
-    if (isTaskActive(t)) {
-      const trigger = document.activeElement;
-      await tasks.pause(t.id);
-      if (currentTab.value === 'running' && !trigger?.isConnected && document.activeElement === document.body) {
-        focusCurrentFilter();
-      }
-    } else if (t.status === 'paused') await tasks.resume(t.id);
+    if (isTaskActive(t)) await tasks.pause(t.id);
+    else if (t.status === 'paused') await tasks.resume(t.id);
   } catch (e) {
     message.error(getErrorMessage(e, '操作失败'));
   }
@@ -255,6 +250,7 @@ onDeactivated(() => { showNew.value = false; });
           v-for="t in filteredTasks"
           :key="t.id"
           :task="t"
+          @focus-removed="focusCurrentFilter"
           @toggle-pause="togglePause"
           @delete="confirmDelete"
           @go-settings="goToSettings"
