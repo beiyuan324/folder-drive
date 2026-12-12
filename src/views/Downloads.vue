@@ -161,7 +161,7 @@ onDeactivated(() => { showNew.value = false; });
         >
           {{ totalSpeed ? formatSpeed(totalSpeed) : '0 KB/s' }}
         </span>
-        <n-button type="primary" @click="showNew = true">
+        <n-button type="primary" :loading="creating" @click="showNew = true">
           <template #icon><n-icon :component="PlusIcon" /></template>
           新建任务
         </n-button>

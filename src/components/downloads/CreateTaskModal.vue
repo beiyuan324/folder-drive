@@ -74,7 +74,7 @@ function submitForm() {
     @update:show="(v) => emit('update:show', v)"
   >
     <div class="source-segmented">
-      <n-radio-group v-model:value="source" size="medium" class="source-group">
+      <n-radio-group v-model:value="source" :disabled="creating" size="medium" class="source-group">
         <n-radio-button value="url">
           <n-icon :component="LinkIcon" /><span>普通链接</span>
         </n-radio-button>
@@ -90,6 +90,7 @@ function submitForm() {
     <template v-if="source === 'url' || source === 'magnet'">
       <n-input
         v-model:value="url"
+        :readonly="creating"
         :placeholder="
           source === 'url' ? '粘贴 HTTP / HTTPS 下载链接' : '粘贴 magnet: 磁力链接'
         "
@@ -103,6 +104,7 @@ function submitForm() {
       <label class="torrent-picker" :class="{ active: torrentFile }">
         <input
           type="file"
+          :disabled="creating"
           aria-label="选择种子文件"
           accept=".torrent"
           class="torrent-input"
@@ -128,7 +130,7 @@ function submitForm() {
 
     <template #footer>
       <n-space justify="end">
-        <n-button @click="emit('update:show', false)">取消</n-button>
+        <n-button @click="emit('update:show', false)">{{ creating ? '后台创建' : '取消' }}</n-button>
         <n-button type="primary" :loading="creating" @click="submitForm">创建下载</n-button>
       </n-space>
     </template>

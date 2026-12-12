@@ -268,7 +268,7 @@ function clearAll() {
             <span v-else class="crumb-current">{{ c.name }}</span>
           </n-breadcrumb-item>
         </n-breadcrumb>
-        <n-space size="small" align="center">
+        <n-space class="result-actions" size="small" align="center">
           <download-directory-picker v-model="destination" :disabled="!!batchBusy" />
           <n-button
             v-if="selectedFids.size > 0"
@@ -439,6 +439,10 @@ function clearAll() {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+.result-actions {
+  min-width: 0;
+  max-width: 100%;
 }
 .crumb-link {
   border: 0;
