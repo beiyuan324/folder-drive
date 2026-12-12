@@ -188,6 +188,7 @@ onUnmounted(() => {
         <div class="header-right">
           <div
             v-if="route.path === '/files'"
+            class="search-box"
             @focusin="searchOpen = true"
             @focusout="leaveSearch"
             @keydown.esc="searchInputRef?.focus(); searchOpen = false"
@@ -472,8 +473,15 @@ onUnmounted(() => {
   .header-right {
     gap: 4px;
   }
+  .header-location {
+    flex-shrink: 0;
+  }
+  .search-box {
+    width: 240px;
+    min-width: 0;
+  }
   .search-input {
-    width: clamp(72px, calc(100vw - 248px), 240px);
+    width: 100%;
   }
   .app-content {
     padding: 20px 16px;

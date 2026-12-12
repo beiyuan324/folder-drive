@@ -57,6 +57,9 @@ async function clear(platform: DrivePlatform) {
   try {
     if (platform === 'uc') await api.clearCookie();
     else await api.clearDriveCredential(platform);
+    if (document.activeElement === document.getElementById(`clear-${platform}`)) {
+      document.getElementById(`credential-${platform}-cookie`)?.focus();
+    }
     configured[platform] = false;
     statusErrors[platform] = false;
     inputs[platform] = { cookie: '' };
@@ -95,10 +98,11 @@ async function clear(platform: DrivePlatform) {
           <n-input v-model:value="inputs.xunlei.clientVersion" :input-props="{ id: 'credential-client-version' }" placeholder="同一请求中的 X-Client-Version（可选），留空保留原值" />
         </template>
         <n-space align="center">
-          <n-button type="primary" size="small" :disabled="!!busy"
+          <n-button type="primary" size="small" :disabled="!!busy && (busy.platform !== platform || busy.action !== 'save')"
             :loading="busy?.platform === platform && busy.action === 'save'"
             :aria-label="`保存 ${DRIVE_NAMES[platform]} 凭据`" @click="save(platform)">保存</n-button>
-          <n-button size="small" :disabled="(!configured[platform] && !statusErrors[platform]) || !!busy"
+          <n-button :id="`clear-${platform}`" size="small"
+            :disabled="(!configured[platform] && !statusErrors[platform]) || (!!busy && (busy.platform !== platform || busy.action !== 'clear'))"
             :loading="busy?.platform === platform && busy.action === 'clear'"
             :aria-label="`清除 ${DRIVE_NAMES[platform]} 凭据`" @click="clear(platform)">清除</n-button>
           <n-tag :type="statusErrors[platform] ? 'error' : configured[platform] ? 'success' : 'default'" size="small" :bordered="false">

@@ -246,6 +246,11 @@ function handleFileAction(key: string, node: FileNode) {
 
 // 统一上传逻辑（页面拖拽 / 弹窗拖拽 / 文件选择共用）
 const dragDepth = ref(0);
+watch(() => files.uploading && !files.showUpload, (show, _, onCleanup) => {
+  if (!show) return;
+  const notice = message.loading('正在上传文件…', { duration: 0 });
+  onCleanup(() => notice.destroy());
+});
 
 async function handleUpload(selected: File[], closeModal = false) {
   if (!selected.length) return;

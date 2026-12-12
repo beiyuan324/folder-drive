@@ -171,6 +171,9 @@ button:focus-visible,
 .n-table th {
   overflow-wrap: anywhere;
 }
+.n-table td button:focus-visible {
+  outline-offset: 1px;
+}
 .n-table.data-table {
   background: transparent;
 }
