@@ -381,7 +381,7 @@ onActivated(() => files.refresh());
     </div>
 
     <!-- 内容区 -->
-    <n-spin :show="files.loading">
+    <n-spin :show="files.loading" :inert="files.loading">
       <div v-if="files.error" class="error-box">
         <n-alert type="error" :title="files.error">
           <div class="error-row">

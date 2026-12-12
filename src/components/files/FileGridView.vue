@@ -50,7 +50,7 @@ const emit = defineEmits<{
       <div v-if="!node.is_dir" class="grid-meta tabular-nums">
         {{ formatSize(node.size) }}
       </div>
-      <div class="grid-actions" @click.stop>
+      <div class="grid-actions" @click.stop @dblclick.stop>
         <n-tooltip trigger="hover">
           <template #trigger>
             <n-button

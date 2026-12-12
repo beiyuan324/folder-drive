@@ -14,7 +14,7 @@ const statusErrors = reactive<Record<DrivePlatform, boolean>>({
 const inputs = reactive<Record<DrivePlatform, DriveCredential & { cookie: string }>>({
   uc: { cookie: '' }, quark: { cookie: '' }, baidu: { cookie: '' }, xunlei: { cookie: '' },
 });
-const busy = ref(false);
+const busy = ref<{ platform: DrivePlatform; action: 'save' | 'clear' } | null>(null);
 const message = useMessage();
 
 async function refresh() {
@@ -37,7 +37,7 @@ defineExpose({ refresh });
 async function save(platform: DrivePlatform) {
   const credential = inputs[platform];
   if (!Object.values(credential).some((v) => v?.trim())) return message.warning('请填写要保存的凭据');
-  busy.value = true;
+  busy.value = { platform, action: 'save' };
   try {
     if (platform === 'uc') await api.saveCookie(credential.cookie.trim());
     else await api.saveDriveCredential(platform, credential);
@@ -48,12 +48,12 @@ async function save(platform: DrivePlatform) {
   } catch (e) {
     message.error((e as Error).message);
   } finally {
-    busy.value = false;
+    busy.value = null;
   }
 }
 
 async function clear(platform: DrivePlatform) {
-  busy.value = true;
+  busy.value = { platform, action: 'clear' };
   try {
     if (platform === 'uc') await api.clearCookie();
     else await api.clearDriveCredential(platform);
@@ -64,7 +64,7 @@ async function clear(platform: DrivePlatform) {
   } catch (e) {
     message.error((e as Error).message);
   } finally {
-    busy.value = false;
+    busy.value = null;
   }
 }
 </script>
@@ -92,8 +92,12 @@ async function clear(platform: DrivePlatform) {
           <n-input v-model:value="inputs.xunlei.clientVersion" :input-props="{ id: 'credential-client-version' }" placeholder="同一请求中的 X-Client-Version（可选），留空保留原值" />
         </template>
         <n-space align="center">
-          <n-button type="primary" size="small" :loading="busy" :aria-label="`保存 ${DRIVE_NAMES[platform]} 凭据`" @click="save(platform)">保存</n-button>
-          <n-button size="small" :disabled="(!configured[platform] && !statusErrors[platform]) || busy" :aria-label="`清除 ${DRIVE_NAMES[platform]} 凭据`" @click="clear(platform)">清除</n-button>
+          <n-button type="primary" size="small" :disabled="!!busy"
+            :loading="busy?.platform === platform && busy.action === 'save'"
+            :aria-label="`保存 ${DRIVE_NAMES[platform]} 凭据`" @click="save(platform)">保存</n-button>
+          <n-button size="small" :disabled="(!configured[platform] && !statusErrors[platform]) || !!busy"
+            :loading="busy?.platform === platform && busy.action === 'clear'"
+            :aria-label="`清除 ${DRIVE_NAMES[platform]} 凭据`" @click="clear(platform)">清除</n-button>
           <n-tag :type="statusErrors[platform] ? 'error' : configured[platform] ? 'success' : 'default'" size="small" :bordered="false">
             {{ statusErrors[platform] ? '状态读取失败' : configured[platform] === undefined ? '读取中' : configured[platform] ? '已配置' : '未配置' }}
           </n-tag>

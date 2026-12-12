@@ -302,7 +302,7 @@ function clearAll() {
                 @update:checked="toggleSelectAll"
               />
             </th>
-            <th style="width: 52%">名称</th>
+            <th>名称</th>
             <th style="width: 18%; text-align: right">大小</th>
             <th style="width: 24%; text-align: right">操作</th>
           </tr>
@@ -470,9 +470,6 @@ function clearAll() {
   }
   .uc-table :deep(th:first-child) {
     width: 32px !important;
-  }
-  .uc-table :deep(th:nth-child(2)) {
-    width: auto !important;
   }
   .uc-table :deep(th:nth-child(3)),
   .uc-table :deep(td:nth-child(3)) {

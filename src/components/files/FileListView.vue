@@ -68,7 +68,7 @@ const emit = defineEmits<{
         <td class="cell-muted tabular-nums">
           {{ formatLocaleDateTime(node.updated_at) }}
         </td>
-        <td class="cell-actions">
+        <td class="cell-actions" @dblclick.stop>
           <n-space size="small" justify="end" align="center">
             <n-tooltip trigger="hover">
               <template #trigger>
